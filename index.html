@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>AI 배움지도</title>
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'self'">
-<meta name="aiedu-base" content="v/02bbae7415a3/">
+<meta name="aiedu-base" content="v/5a0532313a99/">
 <meta name="description" content="부산·울산·경남·인천을 중심으로 전국 AI 교육·특강·세미나 공고를 신청 기간·근거 문장과 함께">
 <link rel="canonical" href="https://ironbird99.github.io/ai-edu-map/">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
@@ -21,7 +21,7 @@
 
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+KR:wght@400;500;700&display=swap">
-<link rel="stylesheet" href="v/02bbae7415a3/site.css">
+<link rel="stylesheet" href="v/5a0532313a99/site.css">
 </head>
 <body>
 <a class="skip" id="skip" href="#">본문 바로가기</a>
@@ -139,17 +139,20 @@
 
   <section id="view-tips" class="view wrap" hidden aria-labelledby="tips-title">
     <h2 id="tips-title">AI 활용 팁</h2>
-    <p class="sub">놓치기 쉬운 기능을 공식 도움말에서 확인해 정리했습니다. 짧은 팁은 바로 써먹는 한 가지, 깊은 팁은 순서나 원리까지 담았습니다. 기능과 요금제 조건은 자주 바뀌니 확인 날짜를 함께 보세요.</p>
+    <p class="sub">놓치기 쉬운 기능을 공식 도움말에서 확인해, 그림을 보며 따라 하는 순서로 정리했습니다. 처음이면 기초부터 보세요. 기능과 요금제 조건은 바뀔 수 있습니다.</p>
     <div class="chips" id="tips-tools" role="group" aria-label="AI 고르기"></div>
     <p class="tool-intro" id="tips-intro" hidden></p>
-    <div class="tips-bar">
-      <div class="choices" id="tips-kinds" role="group" aria-label="팁 길이"></div>
+    <div class="choices" id="tips-levels" role="group" aria-label="단계 고르기"></div>
+    <div class="tips-bar" id="tips-bar">
       <label>주제<select id="tips-topic"></select></label>
       <label>팁 검색<input id="tips-q" type="search" placeholder="메모리, 플러그인, 엑셀…" autocomplete="off"></label>
+      <div class="choices look" id="tips-look" role="group" aria-label="보기 모양"></div>
     </div>
     <p class="count" id="tips-count" aria-live="polite"></p>
-    <ul class="cards tips" id="tips-cards"></ul>
+    <div id="tips-list"></div>
   </section>
+
+  <section id="view-tip" class="view wrap" hidden aria-label="팁 따라 하기"></section>
 
   <section id="view-saved" class="view wrap" hidden aria-labelledby="saved-title">
     <h2 id="saved-title">찜한 과정</h2>
@@ -176,6 +179,6 @@
 </nav>
 
 <noscript><p class="wrap">이 페이지는 JavaScript 가 켜져 있어야 공고를 보여 줍니다.</p></noscript>
-<script src="v/02bbae7415a3/app.js"></script>
+<script src="v/5a0532313a99/app.js"></script>
 </body>
 </html>
