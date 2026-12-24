@@ -1757,6 +1757,16 @@ const pin = () => svgEl("svg", {viewBox: "0 0 24 24", "aria-hidden": "true"}, sv
 const ro = w => { const k = (w.charCodeAt(w.length - 1) - 0xAC00) % 28; return k === 0 || k === 8 ? "로" : "으로"; };   // 받침이 없거나 ㄹ 이면 "로"
 const homeName = () => !home ? "" : home === "all" ? "전체 지역" : REGION[home];
 // 맨 위 지역 단추: 모든 화면에 보인다. 정했으면 채운 색, 아직이면 점선. 누르면 첫 화면의 고르는 칸을 연다.
+// 휴대폰의 위쪽 메뉴: 공고를 읽기 전에도 열리도록 바로 연결한다
+(() => {
+  const top = document.querySelector(".top"), btn = $("menu-btn");
+  const set = open => { top.classList.toggle("menu-open", open); btn.setAttribute("aria-expanded", String(open)); };
+  btn.addEventListener("click", () => set(!top.classList.contains("menu-open")));
+  $("top-nav").addEventListener("click", e => { if (e.target.closest("a")) set(false); });
+  document.addEventListener("click", e => { if (!e.target.closest("#menu-btn,#top-nav")) set(false); });
+  document.addEventListener("keydown", e => { if (e.key === "Escape" && top.classList.contains("menu-open")) { set(false); btn.focus(); } });
+  addEventListener("hashchange", () => set(false));
+})();
 function renderMyRegion() {
   const b = $("my-region");
   b.hidden = !home && regionCounts().filter(([r]) => r !== "online").length < 2;

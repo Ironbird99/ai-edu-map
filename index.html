@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>AI 동네</title>
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' https://cdn.jsdelivr.net/npm/pretendard@1.3.9/; font-src https://cdn.jsdelivr.net/npm/pretendard@1.3.9/; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'self'">
-<meta name="aiedu-base" content="v/19391dfacc3d/">
+<meta name="aiedu-base" content="v/a80f290b9deb/">
 <meta name="description" content="전국 AI 교육 공고와 활용 팁, 혜택, 소식을 한곳에서. 신청 기간과 원문 근거까지 함께">
 <link rel="canonical" href="https://ironbird99.github.io/ai-edu-map/">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
@@ -21,27 +21,28 @@
 
 <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/pretendard@1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
-<link rel="stylesheet" href="v/19391dfacc3d/site.css">
+<link rel="stylesheet" href="v/a80f290b9deb/site.css">
 </head>
 <body>
 <a class="skip" id="skip" href="#">본문 바로가기</a>
 <header class="top">
   <div class="wrap top-row">
     <a class="logo" href="#"><svg class="logo-mark" viewBox="21.500 -5 110 110" aria-hidden="true"><path d="M75 12c-28 0-43 20-43 46 0 15 1 26-5 34 9 4 20 3 26-1q22-14 44 0c6 4 17 5 26 1-6-8-5-19-5-34 0-26-15-46-43-46z" fill="#8a4f36"/><ellipse cx="75" cy="62" rx="34" ry="28.500" fill="#ffe3d1"/><g fill="#2a1c2e"><ellipse cx="60" cy="64" rx="6.500" ry="8.500"/><ellipse cx="90" cy="64" rx="6.500" ry="8.500"/></g><g fill="#fff"><circle cx="62.500" cy="61" r="2.800"/><circle cx="92.500" cy="61" r="2.800"/></g><g fill="#ff9db0"><ellipse cx="49" cy="75" rx="5.500" ry="3.800"/><ellipse cx="101" cy="75" rx="5.500" ry="3.800"/></g><path d="M69.500 76c2.500 5 8.500 5 11 0" fill="none" stroke="#2a1c2e" stroke-width="4" stroke-linecap="round"/><path d="M37 62C33 32 51 14 75 14s42 18 38 48c-7-4-12-11-14-20-9 6-23 6-30-2-6 11-17 19-32 22z" fill="#8a4f36"/><path d="M51 32c5-6 11-8 18-8" fill="none" stroke="#b5714f" stroke-width="4" stroke-linecap="round"/><path d="M34 58C31 27 50 10 75 10s44 17 41 48M120 50l3-15" fill="none" stroke="#2f4cff" stroke-width="7" stroke-linecap="round"/><circle cx="124" cy="31" r="6.500" fill="#ff6a2b"/><g fill="#2f4cff"><rect x="24" y="47" width="16" height="28" rx="8"/><rect x="110" y="47" width="16" height="28" rx="8"/></g><g class="m-star"><path d="M0-9C1.200-3 3-1.200 9 0 3 1.200 1.200 3 0 9-1.200 3-3 1.200-9 0-3-1.200-1.200-3 0-9z" transform="translate(100 31) scale(1.15)" fill="#ffb21f"/></g></svg><span>AI 동네</span></a>
+    <button type="button" class="menu-btn" id="menu-btn" aria-expanded="false" aria-controls="top-nav"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="bars" d="M4 6h16M4 12h16M4 18h16"/><path class="x" d="M6 6l12 12M18 6L6 18"/></svg>메뉴</button>
     <div class="find"><button type="button" class="my-region" id="my-region" hidden></button>
     <form class="search" id="search" role="search">
       <label for="q" class="sr">공고 검색</label>
       <input id="q" type="search" placeholder="생성형 AI, 영상편집, 서면…" autocomplete="off">
       <button type="submit">검색</button>
     </form></div>
-    <nav class="top-nav" aria-label="화면">
-      <a href="#" data-nav="home">홈</a>
-      <a href="#calendar" data-nav="calendar">달력</a>
-      <a href="#map" data-nav="map">지도</a>
-      <a href="#tips" data-nav="tips">AI 활용 팁</a>
-      <a href="#perks" data-nav="perks">AI 혜택·행사</a>
-      <a href="#news" data-nav="news">AI 소식</a>
-      <a href="#saved" data-nav="saved">찜</a>
+    <nav class="top-nav" id="top-nav" aria-label="화면">
+      <a href="#" data-nav="home"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11 12 4l9 7v9h-6v-6H9v6H3z"/></svg>홈</a>
+      <a href="#calendar" data-nav="calendar"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>달력</a>
+      <a href="#map" data-nav="map"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s-7-6.2-7-11.5A7 7 0 0 1 19 9.5C19 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/></svg>지도</a>
+      <a href="#tips" data-nav="tips"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.2 1 2.1h5c0-.9.4-1.6 1-2.1A6 6 0 0 0 12 3z"/></svg>AI 활용 팁</a>
+      <a href="#perks" data-nav="perks"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11h16v10H4zM3 7h18v4H3zM12 7v14M12 7c-2-4-7-4-6-1 .4 1 3 1 6 1zm0 0c2-4 7-4 6-1-.4 1-3 1-6 1z"/></svg>AI 혜택·행사</a>
+      <a href="#news" data-nav="news"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h13v14H6a2 2 0 0 1-2-2zM17 9h3v8a2 2 0 0 1-2 2h-1M7.5 9h6M7.5 12.5h6M7.5 16h4"/></svg>AI 소식</a>
+      <a href="#saved" data-nav="saved"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1-1.1a5.5 5.5 0 0 0-7.8 7.8L12 21l8.8-8.6a5.5 5.5 0 0 0 0-7.8z"/></svg>찜</a>
     </nav>
   </div>
 </header>
@@ -211,6 +212,6 @@
 </nav>
 
 <noscript><p class="wrap">이 페이지는 JavaScript 가 켜져 있어야 공고를 보여 줍니다.</p></noscript>
-<script src="v/19391dfacc3d/app.js"></script>
+<script src="v/a80f290b9deb/app.js"></script>
 </body>
 </html>
