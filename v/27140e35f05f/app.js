@@ -39,7 +39,7 @@ const showDday = st => st.status === "open" || st.status === "upcoming";
 const STATUS_ORDER = {open: 0, upcoming: 1, check: 2, closed: 3, closed_early: 3, cancelled: 4};
 const SAVE_KEY = "aiedu-saved-v1", HOME_KEY = "aiedu-home-v1";
 const PAGE = 30, TL_PAGE = 20;   // 카드는 30장씩, 기간 막대는 20줄씩 보여 주고 "더 보기"
-let meta = null, courses = [], news = [], lastListHash = "#";
+let meta = null, courses = [], news = [], perks = [], lastListHash = "#";
 // area 는 "지역코드:동네" (예: busan:서면). 같은 이름의 동네(중구 등)가 여러 시도에 있어도 섞이지 않게.
 const ui = {topic: "all", area: null, q: "", sort: "due", calMonth: null, calDay: null, mapRegion: null, mapArea: null, mapPlace: null, mapGroup: null, fromPin: false, mapMissing: false, focusTile: null, focusPin: null, mapJump: false, pages: {}, homeOpen: false};
 let home = null;   // 내 지역 (이 브라우저에 저장). null 이면 아직 고르지 않음
@@ -436,13 +436,43 @@ function pagedCards(ul, rows, key, make, emptyText) {
 // 지도에 그릴 지역: 고른 지역 → 내 지역 → 공고가 가장 많은 지역 순. 온라인은 지도에 두지 않는다.
 function mapRegionFor(want) {
   const list = regionCounts().filter(([r]) => r !== "online").map(([r]) => r);
-  for (const r of [want, defRegion() !== "all" ? home : null]) if (r && r !== "online" && REGION[r] && (list.includes(r) || (meta.areas || {})[r])) return r;
+  for (const r of [want, defRegion() !== "all" ? home : null]) if (r && r !== "online" && REGION[r] && (list.includes(r) || geoView(r))) return r;
   return list[0] || "busan";
 }
 const KIND = {academy: "학원·직업학교", university: "대학", public: "공공시설", company: "교육 기업"};
 const places = () => Array.isArray(meta.places) ? meta.places : [];
 const placeById = id => id && places().find(p => p.id === id) || null;
-const geoView = r => meta.geo && meta.geo.land && meta.geo.views && meta.geo.views[r] || null;   // [x, y, 너비, 높이]
+const geoView = r => meta.geo && meta.geo.views && meta.geo.views[r] || null;   // 처음 보여 줄 범위 [x, y, 너비, 높이]
+const geoLimit = r => meta.geo.limits && meta.geo.limits[r] || geoView(r);      // 움직일 수 있는 범위(먼 섬까지)
+// 시도 지도(data/geo/<시도>.json)는 그 지역을 볼 때만 받는다. 실패한 요청은 지워서 다음에 다시 받는다
+const geoLoads = new Map(), geoReady = new Map(), geoWant = new WeakMap();
+function loadGeo(r) {
+  if (!geoLoads.has(r)) {
+    const p = (async () => {
+      const res = await fetch(DATA + `data/geo/${r}.json?v=` + ((meta.geo.files || {})[r] || ""));
+      if (!res.ok) throw new Error("geo " + res.status);
+      const g = await res.json();
+      if (!g || g.region !== r || typeof g.land !== "string" || !Array.isArray(g.labels) || !Array.isArray(g.stations) || !Array.isArray(g.lines)) throw new Error("geo format");
+      // 동네 핀 자리: 시군구 이름표 자리 위에, 손으로 정한 동네 자리(config/areas.json)를 덮는다
+      g.at = new Map(Object.entries(g.spots || {}).map(([k, [x, y]]) => [k, {x, y}]));
+      for (const [k, v] of Object.entries((meta.areas || {})[r] || {})) g.at.set(k, v);
+      geoReady.set(r, g);
+      return g;
+    })();
+    geoLoads.set(r, p);
+    p.catch(() => geoLoads.delete(r));
+  }
+  return geoLoads.get(r);
+}
+// 지도를 받아 draw(지도 또는 null)를 부른다. 기다리는 사이 같은 상자에 다른 지역을 청하면 늦게 온 것은 버린다
+function withGeo(box, r, draw, waiting) {
+  const ready = geoReady.get(r);
+  if (ready) { geoWant.delete(box); draw(ready); return; }
+  const mark = {}; geoWant.set(box, mark);
+  waiting();
+  const done = g => { if (geoWant.get(box) !== mark) return; geoWant.delete(box); draw(g); };
+  loadGeo(r).then(done, () => done(null));
+}
 const K_MIN = 0.8;   // k = 화면 1px 이 나타내는 지도 단위(1단위 약 11m). 가장 크게 봤을 때 1px 약 9m
 let terrainSeq = 0;
 function svgEl(tag, attrs, ...kids) {
@@ -451,8 +481,8 @@ function svgEl(tag, attrs, ...kids) {
   el.append(...kids);
   return el;
 }
-function terrain() {
-  const g = meta.geo, id = "land" + (++terrainSeq);
+function terrain(g) {
+  const id = "land" + (++terrainSeq);
   // 역은 길이 0인 선을 둥근 끝으로 그려, 확대해도 점 크기가 그대로이게 한다
   const dots = (g.stations || []).map(s => `M${s[1]} ${s[2]}h0`).join("");
   return svgEl("svg", {class: "terrain", "aria-hidden": "true", preserveAspectRatio: "none"},
@@ -464,13 +494,14 @@ function terrain() {
 }
 const hits = (a, b) => a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3];
 const textW = s => [...s].reduce((n, ch) => n + (ch > "\u00ff" ? 13 : 7.5), 0) + 12;
-/* 지도 한 장. opt = {label, live(확대·이동), pins() → [{id, x, y, n, name, area, dim}], selected(), onPin(id), onGroup(ids), one(pin) → 읽을 이름}
+/* 지도 한 장. opt = {geo, label, live(확대·이동), pins() → [{id, x, y, n, name, area, dim}], selected(), onPin(id), onGroup(ids), one(pin) → 읽을 이름}
    핀이 화면에서 겹치면 "N곳" 하나로 묶고, 누르면 벌어질 때까지 확대하거나(벌어지지 않으면) 묶음 목록을 연다. */
 function geoMap(box, opt) {
-  const svg = terrain(), names = h("div", {class: "geo-names", "aria-hidden": "true"}), layer = h("div", {class: "geo-pins"});
+  const svg = terrain(opt.geo), names = h("div", {class: "geo-names", "aria-hidden": "true"}), layer = h("div", {class: "geo-pins"});
   const btns = new Map();
   const PIN = opt.live ? 44 : 10;   // 이보다 가까운 핀은 묶는다
   const R = box.classList.contains("small") ? 16 : 22;   // 핀 가운데에서 이름표까지
+  const view = geoView(opt.geo.region);
   let cx = 0, cy = 0, k = 8, kMax = 30, limit = null;
   box.classList.add("geo"); box.classList.remove("nomap"); box.classList.toggle("live", !!opt.live);
   const credit = h("a", {class: "geo-credit", href: "https://www.openstreetmap.org/copyright", target: "_blank", rel: "noopener noreferrer"}, "© OpenStreetMap contributors");
@@ -522,7 +553,7 @@ function geoMap(box, opt) {
       }
       keep.add(key);
       const on = sel != null && ids.includes(sel);
-      b.className = "gpin" + (one ? "" : " many") + (g.items.every(p => p.dim) ? " dim" : "") + (on ? " on" : "");
+      b.className = "gpin" + (one ? "" : " many") + (g.items.every(p => p.dim) ? " dim" : "") + (g.items.every(p => p.soft) ? " soft" : "") + (on ? " on" : "");
       b.setAttribute("aria-pressed", String(on));
       b.setAttribute("aria-label", one ? opt.one(one) : `${text ? text + " " : ""}장소 ${ids.length}곳 묶음: ${g.items.map(p => p.name).join(", ")}`);
       b.style.transform = `translate(${g.px}px,${g.py}px)`;
@@ -545,8 +576,8 @@ function geoMap(box, opt) {
       taken.push(r);
       text.push(h("span", {class: cls, style: {transform: `translate(${x}px,${y + dy}px) translate(-50%,-50%)`}}, name));
     };
-    for (const l of meta.geo.labels || []) if (l.r / k > 9) put(l.name, X(l.x), Y(l.y), "gu-name", 0);
-    if (k < 4.2) for (const s of meta.geo.stations || []) put(s[0], X(s[1]), Y(s[2]), "stop-name", 13);
+    for (const l of opt.geo.labels) if (l.r / k > 9) put(l.name, X(l.x), Y(l.y), "gu-name", 0);
+    if (k < 4.2) for (const s of opt.geo.stations) put(s[0], X(s[1]), Y(s[2]), "stop-name", 13);
     names.replaceChildren(...text);
   }
   function press(ids) {
@@ -561,6 +592,8 @@ function geoMap(box, opt) {
   const api = {draw, zoom, svg,
     alive: () => svg.parentNode === box,
     setLimit(v) { limit = v; const [W, H] = size(); kMax = Math.max(v[2] / (W || 1), v[3] / (H || 1)) * 1.15; },
+    // 핀에 맞추되 지역 전체의 절반쯤은 보이게 한다(핀이 하나뿐이어도 어디인지 알 수 있게)
+    home() { const [W, H] = size(); if (!api.fitPins(Math.max(3, Math.max(view[2] / (W || 1), view[3] / (H || 1)) * 0.7))) api.fit(view); },
     fit(v, least, pad) { if (fit(v, least, pad)) draw(); },
     fitPins(least) { const l = opt.pins(); if (l.length && fit(bounds(l), least, 1.35)) draw(); return l.length > 0; },
     // 고른 장소로 이동. 이웃 핀과 갈라질 만큼 확대한다(같은 건물처럼 갈라지지 않으면 묶음 그대로)
@@ -573,14 +606,14 @@ function geoMap(box, opt) {
     box.append(h("div", {class: "geo-ctl"},
       h("button", {type: "button", "aria-label": "확대", onclick: () => zoom(0.6)}, "+"),
       h("button", {type: "button", "aria-label": "축소", onclick: () => zoom(1 / 0.6)}, "−"),
-      h("button", {type: "button", class: "wide", "aria-label": "지역 전체 보기", onclick: () => api.fit(limit)}, "전체")));
+      h("button", {type: "button", class: "wide", "aria-label": "지역 전체 보기", onclick: () => api.fit(view)}, "전체")));
     const step = {ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1]};
     box.onkeydown = e => {
       if (e.target !== box || e.ctrlKey || e.metaKey || e.altKey) return;
       if (step[e.key]) { cx += step[e.key][0] * 80 * k; cy += step[e.key][1] * 80 * k; draw(); }
       else if (e.key === "+" || e.key === "=") zoom(0.7);
       else if (e.key === "-") zoom(1 / 0.7);
-      else if (e.key === "0") api.fit(limit);
+      else if (e.key === "0") api.fit(view);
       else return;
       e.preventDefault();
     };
@@ -625,7 +658,7 @@ function renderKorea(box, region, per) {
     const n = per.get(r) || 0, mine = home === r;
     const lv = !n ? 0 : r === "online" ? 1 : n >= max * 0.66 ? 3 : n >= max * 0.33 ? 2 : 1;
     const b = h("button", {type: "button", class: `tile lv${lv}` + (r === "online" ? " online" : "") + (mine ? " home" : ""),
-      "aria-pressed": String(r === region), disabled: !n && r !== region,
+      "aria-pressed": String(r === region),
       "aria-label": `${REGION[r]}${mine ? " (내 지역)" : ""} · ${n ? `신청 가능·확인 필요 ${n}건` : "신청 가능한 공고 없음"}`,
       style: {gridColumn: `${x + 1} / span ${span || 1}`, gridRow: String(y + 1)},
       onclick: () => {
@@ -643,32 +676,31 @@ function renderKorea(box, region, per) {
     if (matchMedia("(max-width:760px)").matches) ui.mapJump = true;
   }
 }
-// 동네 지도(첫 화면 옆, 핀 = 동네). 지형이나 동네 자리가 없는 지역은 동네 단추 목록.
+// 동네 지도(첫 화면 옆, 핀 = 동네). 지도를 받지 못하면 동네 단추 목록.
 function renderMap(box, region, selected, onPick) {
-  $("minimap-extra").replaceChildren();
-  if (region === "online") { plainMap(box, h("span", {}, "온라인 과정은 장소가 없어 지도에 두지 않습니다. 아래 목록을 보세요.")); return; }
-  const spots = (meta.areas && meta.areas[region]) || {}, hasMap = !!geoView(region) && Object.keys(spots).length > 0;
+  const extra = $("minimap-extra");
+  extra.replaceChildren();
+  if (region === "online") { geoWant.delete(box); plainMap(box, h("span", {}, "온라인 과정은 장소가 없어 지도에 두지 않습니다. 아래 목록을 보세요.")); return; }
   const counts = new Map();
   for (const [c, st] of allRows()) if (ACTIVE(st) && c.venue_region === region) counts.set(areaKey(c), (counts.get(areaKey(c)) || 0) + 1);
-  const spotOf = k => hasMap ? spots[keyName(k)] : null;
   const pick = k => { ui.focusPin = region + "|" + k; onPick(selected === k ? null : k); };
-  // 핀이 없는 동네(동네를 못 정한 공고, 자리를 모르는 동네)는 눌러서 거르는 단추로.
-  const off = [...counts].filter(([k]) => !spotOf(k)).sort((a, b) => b[1] - a[1]);
-  const offButtons = off.map(([k, n]) => h("button", {type: "button", class: "off", "aria-pressed": String(selected === k), "data-k": k,
+  const buttons = keys => keys.sort((a, b) => b[1] - a[1]).map(([k, n]) => h("button", {type: "button", class: "off", "aria-pressed": String(selected === k), "data-k": k,
     "aria-label": `${REGION[region]} ${areaLabel(k)} 과정 ${n}개 보기`, onclick: () => pick(k)}, `${areaLabel(k)} ${n}`));
-  if (!hasMap) {
-    plainMap(box, h("span", {}, counts.size ? `${REGION[region]} — 동네를 누르면 그 동네 과정만 보입니다` : `${REGION[region]} — 신청 가능한 공고가 없습니다`), ...offButtons);
+  const plain = (...more) => plainMap(box, h("span", {}, counts.size ? `${REGION[region]} — 동네를 누르면 그 동네 과정만 보입니다` : `${REGION[region]} — 신청 가능한 공고가 없습니다`), ...buttons([...counts]), ...more);
+  if (!geoView(region)) { geoWant.delete(box); plain(); refocusPin(box, region); return; }
+  withGeo(box, region, geo => {
+    if (!geo) { plain(h("button", {type: "button", class: "off", onclick: () => renderMap(box, region, selected, onPick)}, "지도 다시 받기")); refocusPin(box, region); return; }
+    const spot = k => geo.at.get(keyName(k));
+    const pins = [...counts].filter(([k]) => spot(k)).map(([k, n]) => ({id: k, x: spot(k).x, y: spot(k).y, n, name: keyName(k), area: keyName(k)}));
+    const map = geoMap(box, {geo, pins: () => pins, selected: () => selected, onPin: pick, onGroup: ids => pick(ids.find(i => i === selected) || ids[0]),
+      one: p => `${p.name} 과정 ${p.n}개 보기`});
+    mapOf.set(box, {map, onSize: map.home}); mapResize.observe(box);
+    // 핀이 없는 동네(동네를 못 정한 공고, 자리를 모르는 동네)는 눌러서 거르는 단추로
+    const off = buttons([...counts].filter(([k]) => !spot(k)));
+    fill(extra, off.length ? h("div", {class: "map-note"}, ...off) : counts.size ? null : h("div", {class: "map-note"}, h("span", {}, "지금 신청 가능한 공고가 없습니다.")));
+    map.home();
     refocusPin(box, region);
-    return;
-  }
-  const pins = [...counts].filter(([k]) => spotOf(k)).map(([k, n]) => ({id: k, x: spotOf(k).x, y: spotOf(k).y, n, name: keyName(k), area: keyName(k)}));
-  const map = geoMap(box, {pins: () => pins, selected: () => selected, onPin: pick, onGroup: ids => pick(ids.find(i => i === selected) || ids[0]),
-    one: p => `${p.name} 과정 ${p.n}개 보기`});
-  const place = () => map.fitPins(4) || map.fit(geoView(region));
-  mapOf.set(box, {map, onSize: place}); mapResize.observe(box);
-  fill($("minimap-extra"), offButtons.length ? h("div", {class: "map-note"}, ...offButtons) : null);
-  place();
-  refocusPin(box, region);
+  }, () => plainMap(box, h("span", {}, "지도를 불러오는 중입니다.")));
 }
 // 동네를 누르면 지도를 다시 그리므로, 누른 단추에 초점을 돌려 준다 (키보드·화면 읽기 사용자가 자리를 잃지 않게)
 function refocusPin(box, region) {
@@ -753,6 +785,10 @@ function calEvents() {
     if (c.application && c.application.end) add(c.application.end.date, "end", c);
     if (c.training && c.training.start) add(c.training.start.date, "start", c);
   }
+  for (const [p] of perkRows()) {   // 혜택은 끝나는 날, 플랫폼 행사는 여는 날
+    if (p.type === "deal" && p.end) add(whenDay(p.end), "perk", {id: p.id, title: p.title, organizer: p.host, perk: "혜택 종료", time: p.end});
+    if (p.type === "event") for (const d of p.dates || (p.start && !p.ongoing ? [p.start] : [])) add(whenDay(d), "perk", {id: p.id, title: p.title, organizer: p.host, perk: "AI 행사", time: d});
+  }
   return map;
 }
 function renderCalendar() {
@@ -774,20 +810,21 @@ function renderCalendar() {
     const n = i - startPad + 1;
     if (n < 1 || n > daysIn) { cells.push(h("div", {class: "cal-cell out", "aria-hidden": "true"})); continue; }
     const d = `${ui.calMonth}-${String(n).padStart(2, "0")}`, list = ev.get(d) || [];
-    const ends = list.filter(e => e.kind === "end").length, starts = list.length - ends;
+    const ends = list.filter(e => e.kind === "end").length, perk = list.filter(e => e.kind === "perk").length, starts = list.length - ends - perk;
     const wd = (startPad + n - 1) % 7;
     cells.push(h("button", {type: "button", class: "cal-cell" + (d === t ? " today" : "") + (wd === 0 ? " sun" : wd === 6 ? " sat" : ""), "aria-pressed": String(ui.calDay === d),
-      "aria-label": `${m}월 ${n}일 ${wday(d)}요일` + (ends ? ` · 신청 마감 ${ends}건` : "") + (starts ? ` · 교육 시작 ${starts}건` : ""),
+      "aria-label": `${m}월 ${n}일 ${wday(d)}요일` + (ends ? ` · 신청 마감 ${ends}건` : "") + (starts ? ` · 교육 시작 ${starts}건` : "") + (perk ? ` · AI 혜택·행사 ${perk}건` : ""),
       onclick: () => { ui.calDay = d; renderCalendar(); }},
       h("span", {class: "n"}, String(n)),
-      list.slice(0, 3).map(e => h("span", {class: "ev " + e.kind}, (e.kind === "end" ? "마감 " : isEvent(e.c) ? "행사 " : "시작 ") + e.c.title)),
+      list.slice(0, 3).map(e => h("span", {class: "ev " + e.kind}, (e.kind === "end" ? "마감 " : e.c.perk ? (e.c.perk === "AI 행사" ? "AI 행사 " : "혜택 ") : isEvent(e.c) ? "행사 " : "시작 ") + e.c.title)),
       list.length > 3 ? h("span", {class: "ev start"}, `+${list.length - 3}건`) : null,
-      h("span", {class: "dots", "aria-hidden": "true"}, ends ? h("i", {class: "end"}) : null, starts ? h("i", {class: "start"}) : null)));
+      h("span", {class: "dots", "aria-hidden": "true"}, ends ? h("i", {class: "end"}) : null, starts ? h("i", {class: "start"}) : null, perk ? h("i", {class: "perk"}) : null)));
   }
   $("cal-grid").replaceChildren(...cells);
   const day = ev.get(ui.calDay) || [];
   $("cal-day").replaceChildren(h("h3", {}, `${Number(ui.calDay.slice(5, 7))}월 ${Number(ui.calDay.slice(8))}일 (${wday(ui.calDay)})`),
-    day.length ? h("ul", {}, day.map(e => h("li", {},
+    day.length ? h("ul", {}, day.map(e => e.c.perk ? h("li", {}, h("span", {class: "k perk"}, e.c.perk + (e.c.time.length > 10 ? " " + kst(new Date(e.c.time)).slice(11, 16) : "")),
+      h("a", {href: "#k-" + e.c.id}, e.c.title), h("span", {class: "org"}, e.c.organizer)) : h("li", {},
       h("span", {class: "k " + e.kind}, e.kind === "end"
         ? "신청 마감" + (e.c.application.end.time ? " " + e.c.application.end.time : "") : isEvent(e.c) ? "행사" : "교육 시작"),
       h("a", {href: "#c-" + e.c.id}, e.c.title),
@@ -800,7 +837,7 @@ function renderCalendar() {
 const mapSearch = p => encodeURIComponent(p.address.replace(/^(\S+ \S+ \S+(?:로|길) ?[\d-]+).*/, "$1"));   // 건물 이름을 뺀 도로명 주소로 찾는다
 function nearText(p) {
   if (!p.near || (p.access || "").includes(p.near.name)) return null;
-  const lines = p.near.lines.split(",").map(id => ((meta.geo.lines || []).find(l => l.id === id) || {}).name).filter(Boolean);
+  const lines = p.near.lines || [];
   return `${p.near.name}${p.near.name.endsWith("역") ? "" : "역"}에서 직선 약 ${p.near.m}m` + (lines.length ? ` (${lines.join("·")})` : "");
 }
 // 장소 카드. role 이 org 면 원문에 교육 장소가 없어 주최 기관 주소를 대신 보여 주는 경우다.
@@ -831,64 +868,53 @@ function placeBlock(c) {
   const box = geoView(p.region) ? h("div", {class: "map place-map"}) : null;
   const el = h("div", {class: "block place-block"}, h("h3", {}, c.place_role === "org" ? "주최 기관 위치" : "교육 장소"),
     h("p", {class: "place-name"}, h("a", {href: "#p-" + p.id}, p.name), " ", h("span", {class: "kind"}, KIND[p.kind])), box, placeInfo(p, c.place_role));
-  if (box) {
-    const map = geoMap(box, {pins: () => [{id: p.id, x: p.x, y: p.y, n: "●", name: p.short || p.name, area: p.area}], selected: () => p.id,
+  if (box) withGeo(box, p.region, geo => {
+    if (!geo) { box.hidden = true; return; }   // 지도를 못 받아도 주소와 길찾기 링크는 그대로 쓸 수 있다
+    const map = geoMap(box, {geo, pins: () => [{id: p.id, x: p.x, y: p.y, n: "●", name: p.short || p.name, area: p.area}], selected: () => p.id,
       onPin: () => { location.hash = "#p-" + p.id; }, onGroup() {}, one: () => `${p.name} 지도에서 크게 보기`});
-    const size = () => map.fit([p.x, p.y, 0, 0], 2.4);
-    mapOf.set(box, {map, onSize: size}); mapResize.observe(box);
-  }
+    const size = () => map.fit([p.x, p.y, 0, 0], p.precision === "area" ? 8 : 2.4);
+    mapOf.set(box, {map, onSize: size}); mapResize.observe(box); size();
+  }, () => plainMap(box, h("span", {}, "지도를 불러오는 중입니다.")));
   return el;
 }
 
-// ---- 지도 화면 ----
+// ---- 지도 화면: 장소를 아는 과정은 장소 핀, 모르는 과정은 동네 핀으로 한 지도에 둔다 ----
+const AREA_PIN = "a|";   // 동네 핀 id = "a|" + 동네 키
 function renderMapView() {
   const picked = placeById(ui.mapPlace);
   // 주소(#map-시도, #p-장소)나 칸으로 고른 시도는 공고가 없어도 그대로 보여 준다
   const region = picked ? picked.region : ui.mapRegion && REGION[ui.mapRegion] ? ui.mapRegion : mapRegionFor(null);
-  if (ui.mapArea && keyRegion(ui.mapArea) !== region) ui.mapArea = null;
-  const active = allRows().filter(([, st]) => ACTIVE(st)), per = new Map(), byPlace = new Map();
+  if (picked || ui.mapGroup || ui.mapArea && keyRegion(ui.mapArea) !== region) ui.mapArea = null;
+  const active = allRows().filter(([, st]) => ACTIVE(st)), per = new Map(), byPlace = new Map(), byArea = new Map();
+  const push = (map, k, row) => { if (!map.has(k)) map.set(k, []); map.get(k).push(row); };
   for (const [c] of active) if (REGION[c.venue_region]) per.set(c.venue_region, (per.get(c.venue_region) || 0) + 1);
-  for (const row of active) if (row[0].place_id) byPlace.set(row[0].place_id, [...(byPlace.get(row[0].place_id) || []), row]);
+  const rows = active.filter(([c]) => c.venue_region === region), lost = [];
+  for (const row of active) if (placeById(row[0].place_id)) push(byPlace, row[0].place_id, row);
+  for (const row of rows) if (!placeById(row[0].place_id)) { lost.push(row); push(byArea, areaKey(row[0]), row); }
   const nOf = p => (byPlace.get(p.id) || []).length;
   renderKorea($("korea"), region, per);
   $("korea-note").textContent = "칸 위치는 대략입니다" + (home && KOREA_TILE[home] ? " · 주황 점은 내 지역" : "");
   const here = places().filter(p => p.region === region).sort((a, b) => nOf(b) - nOf(a) || cmp(a.name, b.name));
-  const box = $("bigmap"), rows = active.filter(([c]) => c.venue_region === region);
-  const list = $("map-places");
-  $("map-region-title").textContent = region === "online" ? "온라인 과정" : here.length ? `${REGION[region]} 교육 장소` : `${REGION[region]} 동네`;
-  if (!here.length || !geoView(region)) {   // 장소 대장이 없는 지역: 동네 단추와 과정 목록
-    const old = mapOf.get(box); if (old) mapOf.delete(box);
-    ui.mapGroup = null;
-    renderMap(box, region, ui.mapArea, k => { ui.mapRegion = region; ui.mapArea = k; renderMapView(); });
-    const mine = sortRows(rows.filter(([c]) => !ui.mapArea || areaKey(c) === ui.mapArea));
-    list.replaceChildren();
-    $("map-count").textContent = `${REGION[region]} ` + (region === "online" ? "" : (ui.mapArea ? areaLabel(ui.mapArea) : "모든 동네") + " ") + `· 신청 가능·확인 필요 ${mine.length}건`;
-    pagedCards($("map-cards"), mine, region + "|" + (ui.mapArea || ""), c => card(c, true), "이 동네에는 지금 공고가 없습니다.");
-    if (ui.mapJump) { ui.mapJump = false; $("map-region-title").scrollIntoView({block: "start"}); }
-    return;
-  }
-  // 지도는 같은 지역이면 그대로 두고 핀만 다시 그린다(보던 자리와 확대를 지킨다)
-  let m = mapOf.get(box);
-  if (!m || m.region !== region || !m.map.alive()) {
-    const map = geoMap(box, {live: true, label: `${REGION[region]} 교육 장소 지도`,
-      pins: () => m.pins, selected: () => ui.mapPlace,
-      onPin: id => { ui.fromPin = true; if (location.hash === "#p-" + id) location.hash = "#map-" + region; else location.hash = "#p-" + id; },
-      onGroup: ids => { ui.mapGroup = ids; ui.fromPin = true; if (ui.mapPlace) location.hash = "#map-" + region; else renderMapView(); },
-      one: p => `${p.name} · ${p.n ? `신청 가능·확인 필요 과정 ${p.n}개` : "지금 모집 중인 과정 없음"}`});
-    m = {map, region, pins: [], placed: false, onSize: () => { if (!m.placed) m.first(); else map.draw(); }};
-    m.first = () => { if (!box.clientWidth) return; map.setLimit(geoView(region)); if (!map.fitPins(3)) map.fit(geoView(region)); m.placed = true; };
-    mapOf.set(box, m); mapResize.observe(box);
-  }
-  m.pins = here.map(p => ({id: p.id, x: p.x, y: p.y, n: nOf(p), name: p.short || p.name, area: p.area, dim: !nOf(p)}));
-  if (!m.placed) m.first();
-  if (picked && !ui.fromPin) m.map.go(picked); else m.map.draw();
-  const jump = ui.fromPin; ui.fromPin = false;
+  const areas = [...byArea].sort((a, b) => b[1].length - a[1].length || cmp(a[0], b[0]));
+  if (ui.mapArea && !byArea.has(ui.mapArea)) ui.mapArea = null;
+  const box = $("bigmap"), list = $("map-places"), jump = ui.fromPin; ui.fromPin = false;
+  $("map-region-title").textContent = region === "online" ? "온라인 과정" : here.length ? `${REGION[region]} 교육 장소` : `${REGION[region]} 지도`;
+  drawBigMap(box, region, here, areas, nOf, jump ? null : picked);
+  const toggleArea = k => { ui.mapArea = ui.mapArea === k ? null : k; ui.mapGroup = null; ui.mapFocus = true; renderMapView(); };
   const line = p => h("li", {}, h("a", {class: "place-row" + (nOf(p) ? "" : " none"), href: "#p-" + p.id},
     h("b", {}, p.name), h("span", {class: "n"}, nOf(p) ? `과정 ${nOf(p)}` : "모집 없음"),
     h("small", {}, [KIND[p.kind], p.area, p.access || (p.near ? `${p.near.name}${p.near.name.endsWith("역") ? "" : "역"} 약 ${p.near.m}m` : null)].filter(Boolean).join(" · "))));
-  if (picked) {
+  const areaLine = ([k, mine]) => h("li", {}, h("button", {type: "button", class: "place-row area", onclick: () => toggleArea(k)},
+    h("b", {}, areaLabel(k) === "동네 미정" ? "동네를 모르는 과정" : `${areaLabel(k)} 일대`), h("span", {class: "n"}, `과정 ${mine.length}`),
+    h("small", {}, "정확한 장소는 공고에서 확인하세요")));
+  const held = list.contains(document.activeElement) || ui.mapFocus;   // 목록에서 골랐으면 사라진 줄 대신 제목으로 초점을 옮긴다
+  ui.mapFocus = false;
+  if (region === "online") {
+    list.replaceChildren();
+    $("map-count").textContent = `온라인 과정 · 신청 가능·확인 필요 ${rows.length}건`;
+    pagedCards($("map-cards"), sortRows(rows), "online", c => card(c, true), "지금 모집 중인 온라인 과정이 없습니다.");
+  } else if (picked) {
     ui.mapGroup = null;
-    const held = list.contains(document.activeElement);   // 목록에서 골랐으면 사라진 줄 대신 제목으로 초점을 옮긴다
     const mine = sortRows(byPlace.get(picked.id) || []), other = mine.filter(([c]) => c.place_role === "org").length;
     fill(list, h("a", {class: "back", href: "#map-" + region}, `← ${REGION[region]} 장소 모두 보기`),
       h("section", {class: "place-card", "aria-labelledby": "place-title"}, h("h3", {id: "place-title", tabindex: "-1"}, picked.name),
@@ -896,18 +922,61 @@ function renderMapView() {
     if (held) $("place-title").focus({preventScroll: true});
     $("map-count").textContent = `이곳 과정 ${mine.length}건 (신청 가능·확인 필요)` + (other ? ` · ${other}건은 원문에 교육 장소가 없어 기관 주소로 이었습니다` : "");
     pagedCards($("map-cards"), mine, "p|" + picked.id, c => card(c, true), "지금 모집 중인 과정이 없습니다.");
+  } else if (ui.mapArea) {
+    const mine = sortRows(byArea.get(ui.mapArea));
+    fill(list, h("button", {type: "button", class: "back", onclick: () => toggleArea(ui.mapArea)}, `← ${REGION[region]} 모두 보기`),
+      h("section", {class: "place-card", "aria-labelledby": "place-title"}, h("h3", {id: "place-title", tabindex: "-1"}, `${REGION[region]} ${areaLabel(ui.mapArea)}`),
+        h("p", {class: "org"}, "공고에서 건물 주소까지는 확인하지 못해 동네 가운데에 핀을 두었습니다. 정확한 장소는 공고 원문을 확인하세요.")));
+    if (held) $("place-title").focus({preventScroll: true});
+    $("map-count").textContent = `${areaLabel(ui.mapArea)} 과정 ${mine.length}건 (신청 가능·확인 필요)`;
+    pagedCards($("map-cards"), mine, "a|" + ui.mapArea, c => card(c, true), "");
   } else {
-    const group = ui.mapGroup && here.filter(p => ui.mapGroup.includes(p.id));
-    const lost = sortRows(rows.filter(([c]) => !placeById(c.place_id)));
-    fill(list, group ? h("div", {class: "group-head"}, h("b", {}, `가까이 모인 장소 ${group.length}곳`),
+    const group = ui.mapGroup;
+    fill(list, group ? h("div", {class: "group-head"}, h("b", {}, `가까이 모인 곳 ${group.length}곳`),
         h("button", {type: "button", class: "ghost", onclick: () => { ui.mapGroup = null; renderMapView(); }}, "모두 보기")) : null,
-      h("ul", {class: "place-list", "aria-label": `${REGION[region]} 교육 장소`}, (group || here).map(line)));
-    $("map-count").textContent = group ? "" : lost.length ? `장소를 확인하지 못한 과정 ${lost.length}건` : `장소 ${here.length}곳 · 과정 ${rows.length}건이 모두 지도에 있습니다`;
-    if (group || !lost.length) $("map-cards").replaceChildren(); else pagedCards($("map-cards"), lost, region + "|lost", c => card(c, true), "");
+      here.length || areas.length ? h("ul", {class: "place-list", "aria-label": `${REGION[region]} 교육 장소`},
+        here.filter(p => !group || group.includes(p.id)).map(line), areas.filter(([k]) => !group || group.includes(AREA_PIN + k)).map(areaLine))
+        : h("p", {class: "org"}, `${REGION[region]}에는 지금 신청 가능한 공고가 없습니다. 매일 새로 확인합니다.`));
+    $("map-count").textContent = group || !rows.length ? "" : !here.length ? `${REGION[region]} · 신청 가능·확인 필요 ${rows.length}건`
+      : lost.length ? `장소를 확인하지 못한 과정 ${lost.length}건` : `장소 ${here.length}곳 · 과정 ${rows.length}건이 모두 지도에 있습니다`;
+    if (group || !lost.length) $("map-cards").replaceChildren(); else pagedCards($("map-cards"), sortRows(lost), region + "|lost", c => card(c, true), "");
   }
   if (ui.mapMissing) { $("map-count").textContent = "주소에 있는 장소를 찾을 수 없어 전체 장소를 보여 줍니다."; ui.mapMissing = false; }
   if (ui.mapJump) { ui.mapJump = false; $("map-region-title").scrollIntoView({block: "start"}); }
-  else if (jump && matchMedia("(max-width:1100px)").matches && (picked || ui.mapGroup)) list.scrollIntoView({block: "start"});
+  else if (jump && matchMedia("(max-width:1100px)").matches && (picked || ui.mapGroup || ui.mapArea)) list.scrollIntoView({block: "start"});
+}
+// 큰 지도. 같은 지역이면 지도는 그대로 두고 핀만 다시 그린다(보던 자리와 확대를 지킨다)
+function drawBigMap(box, region, here, areas, nOf, goTo) {
+  const old = mapOf.get(box);
+  if (old && old.region !== region) mapOf.delete(box);
+  if (!geoView(region)) { geoWant.delete(box); plainMap(box, h("span", {}, region === "online" ? "온라인 과정은 장소가 없어 지도에 두지 않습니다. 아래 목록을 보세요." : "이 지역은 지도가 없습니다.")); return; }
+  withGeo(box, region, geo => {
+    if (!geo) {
+      plainMap(box, h("span", {}, "지도를 받지 못했습니다. 장소와 과정 목록은 그대로 볼 수 있습니다."), h("button", {type: "button", class: "off", onclick: renderMapView}, "지도 다시 받기"));
+      return;
+    }
+    let m = mapOf.get(box);
+    if (!m || !m.map.alive()) {
+      const map = geoMap(box, {geo, live: true, label: `${REGION[region]} 교육 장소 지도`,
+        pins: () => m.pins, selected: () => ui.mapPlace || ui.mapArea && AREA_PIN + ui.mapArea,
+        onPin: id => {
+          ui.fromPin = true;
+          if (!id.startsWith(AREA_PIN)) { location.hash = location.hash === "#p-" + id ? "#map-" + region : "#p-" + id; return; }
+          const k = id.slice(AREA_PIN.length);
+          ui.mapArea = ui.mapArea === k ? null : k; ui.mapGroup = null;
+          if (ui.mapPlace) { ui.mapPlace = null; location.hash = "#map-" + region; } else renderMapView();
+        },
+        onGroup: ids => { ui.mapGroup = ids; ui.fromPin = true; if (ui.mapPlace) location.hash = "#map-" + region; else renderMapView(); },
+        one: p => p.id.startsWith(AREA_PIN) ? `${p.name} 일대 · 과정 ${p.n}개` : `${p.name} · ${p.n ? `신청 가능·확인 필요 과정 ${p.n}개` : "지금 모집 중인 과정 없음"}`});
+      m = {map, region, pins: [], placed: false, onSize: () => { if (!m.placed) m.first(); else map.draw(); }};
+      m.first = () => { if (!box.clientWidth) return; map.setLimit(geoLimit(region)); map.home(); m.placed = true; };
+      mapOf.set(box, m); mapResize.observe(box);
+    }
+    m.pins = [...here.map(p => ({id: p.id, x: p.x, y: p.y, n: nOf(p), name: p.short || p.name, area: p.area, dim: !nOf(p)})),
+      ...areas.filter(([k]) => geo.at.has(keyName(k))).map(([k, mine]) => ({id: AREA_PIN + k, ...geo.at.get(keyName(k)), n: mine.length, name: keyName(k), area: keyName(k), soft: true}))];
+    if (!m.placed) m.first();
+    if (goTo) m.map.go(goTo); else m.map.draw();
+  }, () => plainMap(box, h("span", {}, "지도를 불러오는 중입니다.")));
 }
 // 찜 목록. incoming 이 있으면(#s-주소로 열었을 때) 그 목록을 먼저 보여 주고 합칠지 묻는다.
 function renderSaved(incoming) {
@@ -947,12 +1016,163 @@ function firstSaveHint() {
 async function copyText(text, onOk, onFail) {
   try { await navigator.clipboard.writeText(text); onOk(); } catch { onFail(); }
 }
+// ---- AI 소식 기사 ----
+// 기사는 원문을 읽고 새로 쓴 글이다. 기사가 없는 소식은 원문으로 바로 간다.
+const NEWS_KIND = {model: "새 모델", tool: "도구", policy: "정책", industry: "업계", other: "기타"};
+let lastNewsHash = "#news";
+const okUrl = u => /^https?:\/\//.test(u || "");
+const outLink = (url, text, cls) => h("a", {class: cls, href: url, target: "_blank", rel: "noopener noreferrer"}, text, h("span", {"aria-hidden": "true"}, " ↗"), h("span", {class: "sr"}, " (새 창)"));
+const newsRows = () => (news || []).filter(n => okUrl(n.url));
+const newsMeta = n => [n.source, n.date ? md(n.date) : null].filter(Boolean).join(" · ");
+const newsTitle = n => n.article ? h("a", {href: "#n-" + n.id}, n.title) : outLink(n.url, n.title);
 function renderNews() {
-  const items = news.filter(n => /^https?:\/\//.test(n.url || "")).slice(0, 6);
-  $("news").replaceChildren(...(items.length ? items.map(n => h("li", {},
-    h("a", {href: n.url, rel: "noopener noreferrer", target: "_blank"}, n.title),
-    h("small", {}, [n.source, n.date ? md(n.date) : null].filter(Boolean).join(" · "))))
-    : [h("li", {}, h("small", {}, "다음 갱신부터 AI 소식이 이곳에 올라옵니다."))]));
+  const items = newsRows().slice(0, 6);
+  $("news-rail").replaceChildren(...(items.length ? items.map(n => h("li", {}, newsTitle(n),
+    h("small", {}, newsMeta(n), n.article ? " · " : null, n.article ? outLink(n.url, "원문") : null)))
+    : [h("li", {}, h("small", {}, news ? "다음 갱신부터 AI 소식이 이곳에 올라옵니다." : "소식을 불러오지 못했습니다. 잠시 뒤 다시 열어 주세요."))]));
+}
+function pickChips(box, rows) {   // [{on, label, hash}] 단추를 다시 그리되 누른 단추의 초점을 지킨다
+  const at = [...box.children].indexOf(document.activeElement);
+  box.replaceChildren(...rows.map(r => h("button", {type: "button", "aria-pressed": String(r.on), onclick: () => { location.hash = r.hash; }}, r.label)));
+  if (at >= 0 && box.children[at]) box.children[at].focus({preventScroll: true});
+}
+function renderNewsList(kind) {
+  const all = newsRows(), rows = all.filter(n => kind === "all" || n.kind === kind);
+  pickChips($("news-kinds"), [["all", "전체"], ...Object.entries(NEWS_KIND)].filter(([k]) => k === "all" || all.some(n => n.kind === k))
+    .map(([k, label]) => ({on: k === kind, label: `${label} ${k === "all" ? all.length : all.filter(n => n.kind === k).length}`, hash: k === "all" ? "#news" : "#news-" + k})));
+  $("news-list").replaceChildren(...(rows.length ? rows.map(n => h("li", {class: "news-item"},
+    h("div", {class: "tip-tags"}, h("span", {class: "topic"}, NEWS_KIND[n.kind] || NEWS_KIND.other), h("span", {class: "org"}, newsMeta(n))),
+    h("h3", {}, newsTitle(n)), n.article ? h("p", {}, n.article.lead) : null,
+    h("p", {class: "org"}, outLink(n.url, "원문")))) : [emptyItem(news ? "아직 올라온 소식이 없습니다." : "소식을 불러오지 못했습니다. 잠시 뒤 다시 열어 주세요.")]));
+}
+function renderArticle(id) {
+  const view = $("view-article"), n = newsRows().find(x => x.id === id), a = n && n.article, back = h("a", {class: "back", href: lastNewsHash}, lastNewsHash === "#" ? "← 첫 화면" : "← 소식 목록");
+  if (!a) {
+    fill(view, back, h("h2", {tabindex: "-1"}, n ? n.title : "소식을 찾지 못했습니다"),
+      h("p", {class: "empty"}, n ? "이 소식은 정리한 글이 없습니다. 원문에서 확인해 주세요." : news ? "오래되어 내려갔거나 주소가 바뀐 소식입니다." : "소식을 불러오지 못했습니다. 잠시 뒤 다시 열어 주세요."),
+      n ? h("p", {}, outLink(n.url, "원문 보기", "go-out")) : null);
+    return;
+  }
+  const report = reportUrl("[소식 오류 신고] " + n.title.slice(0, 60), [`글: ${n.title}`, `원문: ${n.url}`, "잘못된 부분:", "맞는 내용과 근거:", "", "※ 누구나 볼 수 있는 게시판입니다. 개인정보는 적지 마세요."].join("\n"));
+  const others = newsRows().filter(x => x.article && x !== n).slice(0, 3);
+  fill(view, back, h("article", {class: "article"},
+    h("div", {class: "tip-tags"}, h("span", {class: "topic"}, NEWS_KIND[n.kind] || NEWS_KIND.other), h("span", {class: "org"}, [n.source, n.date ? perkTime(n.date) : null].filter(Boolean).join(" · "))),
+    h("h2", {tabindex: "-1"}, n.title), h("p", {class: "lead"}, a.lead),
+    h("p", {class: "ai-note"}, `AI가 원문을 읽고 정리한 글입니다. ${a.written_at ? fmtStamp(a.written_at) + "에 정리했으며, " : ""}이후 원문이 바뀌었을 수 있습니다. `, outLink(n.url, "원문 보기")),
+    h("div", {class: "key"}, h("h3", {}, "핵심만 보기"), h("ul", {}, ...a.points.map(p => h("li", {}, p)))),
+    ...a.sections.flatMap(s => [h("h3", {}, s.h), ...s.p.map(p => h("p", {}, p))]),
+    a.use ? h("div", {class: "use"}, h("h3", {}, "나에게는"), h("p", {}, a.use)) : null,
+    a.terms ? h("dl", {class: "terms"}, ...a.terms.map(([w, m]) => h("div", {}, h("dt", {}, w), h("dd", {}, m)))) : null,
+    h("p", {class: "go-row"}, outLink(n.url, "원문 보기", "go-out"), h("span", {class: "org"}, n.source)),
+    report ? h("p", {class: "org"}, h("a", {href: report, target: "_blank", rel: "noopener noreferrer"}, "틀린 내용 알리기")) : null),
+    others.length ? h("section", {class: "more-news"}, h("h3", {}, "다른 소식"), h("ul", {class: "news"}, ...others.map(x => h("li", {}, newsTitle(x), h("small", {}, newsMeta(x)))))) : null);
+}
+function routeNews(hash) {
+  const one = /^#n-(n[0-9a-f]{10})$/.exec(hash);
+  if (one) {
+    if (curView === "home" || curView === "news") lastNewsHash = curView === "home" ? "#" : lastListHash;
+    show("article"); lastItemHash = hash; renderArticle(one[1]); window.scrollTo(0, 0);
+    document.querySelector("#view-article h2").focus({preventScroll: true});
+    return true;
+  }
+  const list = /^#news(?:-([a-z]+))?$/.exec(hash);
+  if (!list) return false;
+  const ch = show("news"); renderNewsList(Object.hasOwn(NEWS_KIND, list[1] || "") ? list[1] : "all"); lastListHash = hash; settle(ch);
+  return true;
+}
+
+// ---- AI 혜택·행사 ----
+// 상태는 저장하지 않고 볼 때마다 한국 시각으로 계산한다. 규칙은 src/aiedu/extras.py 의 ended_at 과 같다.
+const PERK_TYPE = {deal: "혜택", event: "플랫폼 행사"}, PERK_STATE = {live: "진행 중", soon: "커밍순", ended: "종료"};
+const PERK_MODE = {online: "온라인", onsite: "현장", hybrid: "온라인·현장"}, PERK_LANG = {ko: "한국어", en: "영어", "ko-sub": "한국어 자막"};
+const PERK_ORDER = Object.keys(PERK_STATE), DAY_MS = 864e5, PERK_SHOW_ENDED = 30, PERK_OLD = 14;
+let perkUi = {type: "all", state: "all"}, perkSig = "";
+const whenMs = s => Date.parse(s.length === 10 ? s + "T00:00:00+09:00" : s);
+const whenDay = s => s.length === 10 ? s : kst(new Date(s)).slice(0, 10);
+const dayEnd = s => Date.parse(addDays(whenDay(s), 1) + "T00:00:00+09:00");
+function perkEnd(p) {
+  if (p.end) return p.end.length > 10 ? whenMs(p.end) : dayEnd(p.end);
+  if (p.dates) return dayEnd(p.dates[p.dates.length - 1]);
+  return p.type === "event" && p.start && !p.ongoing ? dayEnd(p.start) : null;
+}
+function perkState(p, now = Date.now()) {
+  const end = perkEnd(p), today = kst(new Date(now)).slice(0, 10);
+  if (end != null && now >= end) return {k: "ended", label: "종료", ago: Math.floor((now - end) / DAY_MS), at: -end};
+  const next = p.dates ? p.dates.find(d => dayEnd(d) > now) : p.start;
+  if (next && whenMs(next) > now) {
+    const n = dnum(whenDay(next)) - dnum(today);
+    return {k: "soon", label: "커밍순", dd: n ? "D-" + n : "오늘 시작", at: whenMs(next)};
+  }
+  if (p.type === "event" && p.ongoing && !end) return {k: "live", label: "진행 중", dd: "여러 날짜", at: Infinity};
+  const last = end == null ? null : dnum(kst(new Date(end - 1)).slice(0, 10)) - dnum(today);
+  return {k: "live", label: "진행 중", hurry: last != null && last <= 7, dd: last == null ? null : last ? `${last}일 뒤 종료` : "오늘 종료", at: end == null ? Infinity : end};
+}
+function perkTime(s) {
+  const day = whenDay(s), [y, m, d] = day.split("-").map(Number);
+  return `${y === +todayKst().slice(0, 4) ? "" : y + "년 "}${m}월 ${d}일(${wday(day)})` + (s.length > 10 ? " " + kst(new Date(s)).slice(11, 16) : "");
+}
+function perkWhen(p) {
+  if (p.dates) return p.dates.map(perkTime).join(", ");
+  if (p.start && p.end) {
+    if (whenDay(p.start) === whenDay(p.end)) return p.start.length > 10 ? perkTime(p.start) + "~" + kst(new Date(p.end)).slice(11, 16) : perkTime(p.start);
+    return perkTime(p.start) + " ~ " + (whenDay(p.start).slice(0, 4) === whenDay(p.end).slice(0, 4) ? perkTime(p.end).replace(/^\d+년 /, "") : perkTime(p.end));
+  }
+  if (p.end) return perkTime(p.end) + "까지";
+  if (p.type === "event" && p.ongoing) return "여러 날짜 가운데 선택";
+  return (p.start ? perkTime(p.start) + "부터 · " : "") + (p.ongoing ? "종료일 안내 없음" : p.type === "event" && p.start.length > 10 ? "끝나는 시각 안내 없음" : "");
+}
+const perkRows = (type = "all") => (perks || []).filter(p => okUrl(p.url) && (type === "all" || p.type === type)).map(p => [p, perkState(p)])
+  .filter(([, s]) => s.k !== "ended" || s.ago < PERK_SHOW_ENDED)
+  .sort(([p, a], [q, b]) => PERK_ORDER.indexOf(a.k) - PERK_ORDER.indexOf(b.k) || (a.at === b.at ? 0 : a.at - b.at) || p.title.localeCompare(q.title, "ko"));
+const perkAge = p => p.checked_at ? Math.floor((Date.now() - Date.parse(p.checked_at)) / DAY_MS) : 999;
+const perkBadge = s => h("span", {class: "pst " + s.k + (s.hurry ? " hurry" : "")}, s.hurry ? "곧 종료" : s.label);
+function perkCard([p, s]) {
+  const row = (k, v, cls) => v ? [h("dt", {}, k), h("dd", {class: cls}, v)] : [];
+  const old = perkAge(p), ended = s.k === "ended";
+  return h("li", {class: "card perk " + s.k, id: "perk-" + p.id, tabindex: "-1"},
+    h("div", {class: "row1"}, perkBadge(s), s.dd ? h("b", {class: "pdd"}, s.dd) : null, h("span", {class: "topic"}, PERK_TYPE[p.type]), p.cost === "free" ? h("span", {class: "cost free"}, "무료") : null),
+    h("h4", {}, p.title), h("p", {class: "org"}, [p.host, p.type === "event" ? [PERK_MODE[p.mode], PERK_LANG[p.lang]].filter(Boolean).join(", ") : p.region].filter(Boolean).join(" · ")),
+    h("p", {}, p.summary),
+    h("dl", {class: "perk-dl"}, ...row("기간", perkWhen(p)), ...row("장소", p.place), ...row("대상", p.who), ...row(p.type === "event" ? "참가비" : "가격", p.price), ...row("그 뒤", p.after, "after")),
+    p.note ? h("p", {class: "org"}, p.note) : null,
+    h("p", {class: "perk-go"}, ended && p.replay_url && okUrl(p.replay_url) ? outLink(p.replay_url, "다시보기 찾기", "go-out") : outLink(p.url, "공식 페이지", "go-out" + (ended ? " dim" : ""))),
+    old >= PERK_OLD && !ended ? h("p", {class: "checked warn"}, `확인한 지 ${old}일이 지났습니다. 공식 페이지에서 조건을 다시 확인하세요.`)
+      : h("p", {class: "checked dim"}, p.checked_at ? `${md(kst(new Date(p.checked_at)).slice(0, 10))} 공식 페이지 확인` : ""));
+}
+const perkSign = () => perkRows().map(([p, s]) => p.id + s.k + s.dd + !!s.hurry + (perkAge(p) >= PERK_OLD)).join();
+function renderPerks() {
+  const link = (type, state) => "#perks" + (type === "all" ? "" : "-" + type) + (state === "all" ? "" : "-" + state), {type, state} = perkUi;
+  const inType = perkRows(type), n = t => perkRows(t).filter(([, s]) => state === "all" || s.k === state).length;
+  pickChips($("perks-types"), ["all", "deal", "event"].map(t => ({on: t === type, label: `${t === "all" ? "전체" : PERK_TYPE[t]} ${n(t)}`, hash: link(t, state)})));
+  pickChips($("perks-states"), ["all", ...Object.keys(PERK_STATE)].map(k => ({on: k === state, label: `${k === "all" ? "모든 상태" : PERK_STATE[k]} ${k === "all" ? inType.length : inType.filter(([, s]) => s.k === k).length}`, hash: link(type, k)})));
+  const groups = Object.keys(PERK_STATE).filter(k => state === "all" || state === k).map(k => [k, inType.filter(([, s]) => s.k === k)]).filter(g => g[1].length);
+  perkSig = perkSign();
+  fill($("perks-list"), groups.length ? groups.map(([k, rows]) => h("section", {class: "tip-group"}, h("h3", {}, PERK_STATE[k], ` ${rows.length}개 `, h("small", {}, k === "ended" ? `끝난 지 ${PERK_SHOW_ENDED}일까지 보여 줍니다` : k === "live" ? "먼저 끝나는 순서" : "먼저 시작하는 순서")),
+    h("ul", {class: "cards tips"}, ...rows.map(perkCard)))) : h("p", {class: "empty"}, perks ? "조건에 맞는 항목이 없습니다. 다른 상태를 골라 보세요." : "혜택을 불러오지 못했습니다. 잠시 뒤 다시 열어 주세요."));
+}
+function renderPerkRail() {   // 첫 화면: 7일 안에 끝나는 혜택 3개까지
+  const rows = perkRows("deal").filter(([, s]) => s.hurry).slice(0, 3);
+  $("perk-rail").hidden = !rows.length;
+  $("perk-rail-list").replaceChildren(...rows.map(([p, s]) => h("li", {}, h("a", {href: "#k-" + p.id}, p.title), h("small", {}, `${p.host} · ${s.dd}`))));
+}
+function routePerks(hash) {
+  const one = /^#k-([a-z][a-z0-9-]{2,50})$/.exec(hash), list = /^#perks((?:-[a-z]+){0,2})$/.exec(hash);
+  if (!one && !list) return false;
+  const parts = list ? list[1].split("-").filter(Boolean) : [];
+  perkUi = {type: parts.find(x => Object.hasOwn(PERK_TYPE, x)) || "all", state: parts.find(x => Object.hasOwn(PERK_STATE, x)) || "all"};
+  const ch = show("perks"); renderPerks(); lastListHash = one ? "#perks" : hash;
+  const card = one && $("perk-" + one[1]);
+  if (card) { card.scrollIntoView({block: "center"}); card.focus({preventScroll: true}); } else { settle(ch); if (one) toast("찾는 혜택이 끝났거나 내려졌습니다."); }
+  return true;
+}
+function perkTick() {   // 시작·종료 시각이나 자정을 지나면 상태를 다시 그린다. 스크롤과 초점은 그대로 둔다
+  if (perkSig === perkSign()) return;
+  renderPerkRail();
+  if (curView !== "perks") { perkSig = perkSign(); return; }
+  const at = document.activeElement, card = at && at.closest && at.closest(".perk"), id = card && card.id, link = card && at !== card;
+  renderPerks();
+  const again = id && $(id);
+  if (again) (link && again.querySelector("a") || again).focus({preventScroll: true});
 }
 
 // ---- 상세 ----
@@ -1161,61 +1381,155 @@ async function loadTips() {
   if (curView === "tips" || curView === "tip") route();
 }
 
-// ---- 팁 그림: 장면 설명(src/aiedu/tips.py 의 PICS)을 화면처럼 그린다. 글은 모두 글자 노드라 HTML 이 섞이지 않는다 ----
-function tipPic(pic) {
-  try { return drawPic(pic); } catch { return null; }   // 그림 하나가 잘못돼도 글과 목록은 보이게
+// ---- 팁 그림: 장면 설명(src/aiedu/tips.py 의 PICS)을 도구 화면처럼 그린다. 글은 모두 글자 노드라 HTML 이 섞이지 않는다 ----
+const PIC_ICON = {
+  plus: "M12 5v14M5 12h14", edit: "M4 20h4L19 9l-4-4L4 16zM13 7l4 4", search: "M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM16 16l5 5", folder: "M3 6h6l2 2h10v11H3z",
+  image: "M4 5h16v14H4zM4 16l5-5 4 4 3-3 4 4M9 9h.01", clip: "M20 11l-8 8a5 5 0 0 1-7-7l9-9a3.5 3.5 0 0 1 5 5l-9 9a2 2 0 0 1-3-3l8-8",
+  globe: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM3 12h18M12 3c3.5 3.5 3.5 14.5 0 18M12 3c-3.5 3.5-3.5 14.5 0 18", book: "M5 4h11l3 3v13H5zM9 10h6M9 14h6",
+  plug: "M9 3v5M15 3v5M6 8h12v3a6 6 0 0 1-12 0zM12 17v4", sliders: "M4 7h9M19 7h1M4 17h1M11 17h9M13 4.500v5h5v-5zM5 14.500v5h5v-5z",
+  clock: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 7v5l3 2", trash: "M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6",
+  ghost: "M5 20V11a7 7 0 0 1 14 0v9l-2.3-2-2.3 2-2.4-2-2.4 2-2.3-2zM9.5 11h.01M14.5 11h.01", scope: "M4 15l12-7 2 4-12 7zM12 14l-3 7M12 14l3 7",
+  bulb: "M9 18h6M10 21h4M12 3a6 6 0 0 0-4 10.500c.8.8 1 1.5 1 2.500h6c0-1 .2-1.7 1-2.500A6 6 0 0 0 12 3z", bell: "M6 17v-6a6 6 0 0 1 12 0v6l2 2H4zM10 21h4",
+  down: "M12 4v11M7 11l5 5 5-5M5 20h14", mail: "M3 6h18v12H3zM3 7l9 7 9-7", pin: "M12 21s7-6 7-11a7 7 0 0 0-14 0c0 5 7 11 7 11zM12 8a2 2 0 1 0 0 4 2 2 0 0 0 0-4z",
+  play: "M8 5l11 7-11 7z", chat: "M4 5h16v11H9l-5 4z", grid: "M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z", mic: "M12 3a3 3 0 0 0-3 3v5a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zM6 11a6 6 0 0 0 12 0M12 17v4",
+  up: "M12 19V5M6 11l6-6 6 6", copy: "M9 9h11v11H9zM5 15H4V4h11v1", like: "M4 11h3v9H4zM7 11l4-8c2 0 3 1 3 3v3h5l-1.5 9c-.2 1-1 2-2 2H7", dislike: "M4 13h3V4H4zM7 13l4 8c2 0 3-1 3-3v-3h5l-1.5-9c-.2-1-1-2-2-2H7",
+  redo: "M20 12a8 8 0 1 1-2.5-5.800M20 4v4h-4", panel: "M4 5h16v14H4zM9 5v14", wave: "M4 10v4M8 7v10M12 4v16M16 8v8M20 10v4", user: "M12 4a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM4 21a8 8 0 0 1 16 0",
+  shield: "M12 3l8 3v6c0 5-4 8-8 9-4-1-8-4-8-9V6z", pause: "M8 5v14M16 5v14", check: "M5 12l5 5L20 7", card: "M3 6h18v12H3zM3 10h18"};
+// 메뉴 이름에 어울리는 그림 기호. 위에서부터 먼저 맞는 것을 쓴다
+const PIC_ICON_OF = [[/새 채팅|이름 바꾸기|수정|만들기$/, "edit"], [/삭제/, "trash"], [/일시 중지/, "pause"], [/임시|시크릿/, "ghost"], [/리서치|연구|Research/, "scope"], [/이미지|사진/, "image"], [/웹|Google 검색|Sites/, "globe"],
+  [/검색/, "search"], [/Gmail|메일/, "mail"], [/지도/, "pin"], [/YouTube|동영상|재생/, "play"], [/오디오|음성/, "wave"], [/프로젝트|Drive/, "folder"], [/파일|첨부/, "clip"], [/스킬/, "book"], [/플러그인|커넥터|앱/, "plug"], [/에이전트|아티팩트|Canvas/, "grid"],
+  [/예약|기록/, "clock"], [/알림/, "bell"], [/메모리|기억|Think|생각/, "bulb"], [/내보내기|다운로드|내려받/, "down"], [/데이터|개인정보|보안/, "shield"], [/계정|프로필|Your Claude/, "user"], [/결제|Usage|사용량/, "card"], [/설정|맞춤|사용자 정의|기능|일반/, "sliders"], [/채팅|대화/, "chat"]];
+const picIcon = n => svgEl("svg", {viewBox: "0 0 24 24", class: "q-pi"}, svgEl("path", {d: PIC_ICON[n]}));
+const picIconName = t => (PIC_ICON_OF.find(([re]) => re.test(t)) || [])[1];
+const picIconOf = t => picIcon(picIconName(t) || "book");
+// 도구 화면의 겉모습: 주소줄 이름, 왼쪽 메뉴, 인사말, 빈 입력창 글, 입력창의 모델 이름
+const PIC_APP = {
+  claude: {url: "claude.ai", name: "Claude", nav: ["새 채팅", "채팅", "프로젝트", "아티팩트", "사용자 정의"], hello: "오늘 어떤 일을 해 볼까요?", ph: "무엇을 도와드릴까요?", model: "Sonnet 5.6"},
+  chatgpt: {url: "chatgpt.com", name: "ChatGPT", nav: ["새 채팅", "이미지", "플러그인", "심층 리서치", "예약", "프로젝트"], hello: "오늘은 무엇을 해볼까요", ph: "ChatGPT에게 물어보세요", model: null},
+  gemini: {url: "gemini.google.com", name: "Gemini", nav: ["새 채팅", "에이전트", "이미지", "맞춤설정"], hello: "무엇을 도와드릴까요?", ph: "Gemini에게 물어보기", model: "자동 모드"},
+  notebooklm: {url: "Gemini Notebook", name: "Gemini Notebook", nav: [], hello: "", ph: "질문을 입력하세요", model: null},
+};
+const PIC_RECENT = ["주말 여행 일정", "회의록 요약", "영어 메일 다듬기"];
+function tipPic(pic, tool) {
+  try { return drawPic(pic, tool); } catch { return null; }   // 그림 하나가 잘못돼도 글과 목록은 보이게
 }
-function drawPic(pic) {
-  const mark = (text, cls, ...kids) => h("span", {class: cls + (pic.hit != null && pic.hit === text ? " hit" : "")}, ...(kids.length ? kids : [text]));
-  const item = (t, cls) => t == null ? h("span", {class: cls + " gray"}, h("i", {})) : mark(t, cls);
-  const bar = title => h("span", {class: "p-bar"}, h("i", {}), h("i", {}), h("i", {}), title ? h("b", {}, title) : null);
+function drawPic(pic, tool) {
+  const app = PIC_APP[tool] || PIC_APP.claude;
+  let left = pic.hit == null ? 0 : 1;   // 누를 곳은 그림에 하나뿐이다
+  const q = cls => cls.split(" ").filter(Boolean).map(c => "q-" + c).join(" ") || null;   // 안쪽 class 는 모두 q- 로 시작
+  const s = (cls, ...kids) => h("span", {class: q(cls)}, ...kids);
+  // label 이 pic.hit 과 같으면 테두리와 손 모양 화살표를 붙인다
+  const mark = (label, node) => {
+    if (left && label === pic.hit) { left = 0; node.classList.add("q-hit"); node.append(svgEl("svg", {viewBox: "0 0 24 24", class: "q-cur"}, svgEl("path", {d: "M5 2l14 11h-7l4 8-3 1.5-4-8-4 5z"}))); }
+    return node;
+  };
+  // **굵게** 와 [1] 인용 번호만 알아본다
+  const rich = t => t.split(/(\*\*[^*]+\*\*|\[\d\])/).filter(Boolean).map(x => x.startsWith("**") ? h("b", {}, x.slice(2, -2)) : /^\[\d\]$/.test(x) ? mark(x, s("cite", x.slice(1, -1))) : x);
+  const ext = name => (/\.([a-z]{2,4})$/i.exec(name) || [0, "파일"])[1].toLowerCase();
+  const file = (name, meta) => mark(name, s("fc", s("fx x-" + ext(name), ext(name).toUpperCase()), s("fn", h("b", {}, name), meta ? h("small", {}, meta) : null)));
+  const table = rows => s("tw", h("table", {}, h("tr", {}, ...rows[0].map(t => h("th", {}, ...rich(t)))), ...rows.slice(1).map(r => h("tr", {}, ...r.map(t => h("td", {}, ...rich(t)))))));
+  const block = b => typeof b === "string" ? mark(b, s("tx", ...rich(b)))
+    : b.table ? table(b.table)
+    : b.file ? file(b.file[0], b.file[1])
+    : b.list ? s("ls", ...b.list.map((t, i) => mark(t, s("li", s("no", b.num ? i + 1 + "." : "•"), s("", ...rich(t))))))
+    : b.did ? s("did", picIcon("check"), b.did)
+    : b.src ? s("srcs", ...b.src.map(t => mark(t, s("src", picIcon("globe"), t))))
+    : null;
+  const talk = msgs => s("talk", ...msgs.map(([who, ...bs]) => who === "me"
+    ? s("m me", bs[1] ? file(bs[1]) : null, mark(bs[0], s("bub", ...rich(bs[0]))))
+    : who === "note" ? s("m note", mark(bs[0], s("", bs[0])))
+    : s("m ai", ...bs.map(block), s("acts", picIcon("copy"), mark("좋아요", s("ac", picIcon("like"))), mark("싫어요", s("ac", picIcon("dislike"))), picIcon("redo")))));
+  // 펼쳐진 목록. 항목: "이름" | ["이름", "설명"] | null(구분선). 이름 앞의 ✓ 는 고른 것, 뒤의 › 는 더 펼쳐지는 것
+  const menu = m => { const icons = m.items.some(it => it && picIconName([].concat(it)[0])); return s("menu", m.head ? s("mh", m.head) : null, ...m.items.map(it => {
+    if (it == null) return s("sep");
+    const [name, desc] = Array.isArray(it) ? it : [it], on = name.startsWith("✓ "), more = name.endsWith(" ›"), plain = name.replace(/^✓ | ›$/g, "");
+    return mark(plain, s("mi", icons ? picIconOf(plain) : null, s("", plain, desc ? h("small", {}, desc) : null), on ? s("ok", picIcon("check")) : more ? s("ok", "›") : null));
+  })); };
+  const input = () => {
+    const m = pic.menu, model = pic.model || app.model, at = m && m.at;
+    return s("ibx", m && at !== "top" ? s("mpos" + (at === "model" ? " right" : ""), menu(m)) : null,
+      mark("입력창", s("ib", pic.files ? s("fl", ...pic.files.map(f => file(f))) : null, s("it" + (pic.input ? "" : " ph"), ...(pic.input ? [pic.input, s("caret")] : [app.ph])),
+        s("tools", mark("+", s("rb" + (at === "+" ? " open" : ""), picIcon("plus"))), ...(pic.chips || []).map(c => mark(c, s("chip" + (at === c ? " open" : ""), picIconOf(c), c))), s("gap"),
+          model ? mark(model, s("md" + (at === "model" ? " open" : ""), model, " ▾")) : null, s("mic", picIcon("mic")), mark("보내기", s("send", picIcon(pic.input ? "up" : tool === "chatgpt" ? "wave" : "up")))))));
+  };
+  const nav = () => {
+    const names = pic.nav || app.nav, recent = pic.recent || PIC_RECENT;
+    if (left && (names.includes(pic.hit) || recent.includes(pic.hit))) box.classList.add("navhit");
+    return s("nav", s("brand", app.name, picIcon("panel")), ...names.map(t => mark(t, s("ni" + (t === pic.on ? " on" : ""), picIconOf(t), s("", t)))),
+      s("nh", "최근"), ...recent.map(t => mark(t, s("ni rc", t))), s("me2", s("av", "나"), "내 계정"));
+  };
+  const win = (...kids) => [s("bar", s("dots", h("i", {}), h("i", {}), h("i", {})), s("url", app.url)), s("body", ...kids)];
+  const btn = (t, main) => mark(t, s("btn" + (main ? " main" : ""), t));
+  const paper = bs => bs.map(b => typeof b !== "string" ? block(b) : b.startsWith("# ") ? mark(b.slice(2), s("h1", b.slice(2))) : b.startsWith("## ") ? mark(b.slice(3), s("h2", b.slice(3)))
+    : b.startsWith("- ") ? mark(b.slice(2), s("li", s("no", "•"), s("", ...rich(b.slice(2))))) : block(b));
+  const box = h("div", {class: `scr s-${tool} k-${pic.k}`});
   const draw = {
-    chat: () => [h("span", {class: "p-bar"}, h("i", {}), h("i", {}), h("i", {}), pic.top ? mark(pic.top, "p-top") : null),
-      h("span", {class: "p-talk"}, ...(pic.msgs || []).map(([who, t]) => mark(t, "p-msg " + who, who === "file" ? "📄 " + t : t))),
-      pic.input != null || !(pic.msgs || []).length || ["+", "입력창", "보내기", pic.model].includes(pic.hit) ? h("span", {class: "p-input"}, mark("입력창", "p-text" + (pic.input ? "" : " ph"), pic.input || "무엇이든 물어보세요"),
-        h("span", {class: "p-tools"}, mark("+", "p-plus"), pic.model ? mark(pic.model, "p-model", pic.model + " ▾") : null, mark("보내기", "p-send", "↑"))) : null],
-    menu: () => [h("span", {class: "p-open"}, mark(pic.open, "p-btn")), h("span", {class: "p-menu"}, ...pic.items.map(t => item(t, "p-item")))],
-    side: () => [bar(), h("span", {class: "p-side"}, h("span", {class: "p-nav"}, ...pic.items.map(t => item(t, "p-item"))),
-      h("span", {class: "p-main"}, pic.title ? h("b", {}, pic.title) : null, h("i", {class: "ln"}), h("i", {class: "ln s"}), pic.btn ? mark(pic.btn, "p-btn") : null))],
-    set: () => [h("span", {class: "p-path"}, ...pic.path.flatMap((t, i) => [i ? " › " : null, mark(t, "p-crumb")])),
-      ...pic.rows.map(([t, v]) => h("span", {class: "p-row" + (pic.hit === t ? " hit" : "")}, h("span", {}, t),
-        typeof v === "boolean" ? h("span", {class: "p-sw" + (v ? " on" : "")}, h("em", {}, v ? "켬" : "끔"), h("i", {})) : h("span", {class: "p-val"}, v)))],
-    form: () => [h("b", {class: "p-title"}, pic.title), ...pic.fields.map(([t, v]) => h("span", {class: "p-field" + (pic.hit === t ? " hit" : "")}, h("small", {}, t), h("span", {}, v))),
-      pic.btn ? mark(pic.btn, "p-btn main") : null],
-    vs: () => [h("span", {class: "p-vs no"}, h("b", {}, "✕ 이렇게 말고"), h("span", {}, pic.a[0])), h("span", {class: "p-vs yes"}, h("b", {}, "○ 이렇게"), h("span", {}, pic.b[0]))],
-    cards: () => pic.items.map(([icon, name, text]) => h("span", {class: "p-card" + (pic.hit === name ? " hit" : "")}, h("span", {class: "p-ico"}, icon), h("span", {}, h("b", {}, name), text))),
-    term: () => [bar("명령 창"), ...pic.lines.map(([d, t]) => mark(t, "p-line " + d, d === "in" ? "> " + t : t))],
-    flow: () => pic.items.flatMap((t, i) => [i ? h("span", {class: "p-arrow"}, "→") : null, mark(t, "p-node")]),
-    table: () => [h("table", {class: pic.bad ? "bad" : ""}, h("tr", {}, ...pic.head.map(t => h("th", {}, t))), ...pic.rows.map(r => h("tr", {}, ...r.map(t => h("td", {}, t)))))],
-    doc: () => [h("b", {class: "p-title"}, pic.title), ...pic.lines.map(t => t == null ? h("i", {class: "ln"}) : mark(t, "p-para")), pic.note ? mark(pic.note, "p-note") : null],
-    meter: () => pic.items.map(([name, n, text]) => h("span", {class: "p-meter" + (pic.hit === name ? " hit" : "")}, h("b", {}, name), h("span", {class: "p-dots"}, ...[1, 2, 3, 4, 5].map(i => h("i", {class: i <= n ? "on" : ""}))), h("span", {}, text))),
+    app: () => win(nav(), s("main", s("top", pic.title ? mark(pic.title, s("tt", pic.title)) : null, s("gap"), pic.badge ? mark(pic.badge, s("badge", picIconOf(pic.badge), pic.badge)) : null, pic.more ? mark("•••", s("dts", "•••")) : null),
+      pic.menu && pic.menu.at === "top" ? s("mpos right", menu(pic.menu)) : null,
+      pic.msgs ? talk(pic.msgs) : s("hello", pic.hello || app.hello), input())),
+    page: () => win(nav(), s("main pg", s("ph1", mark(pic.title, s("pt", pic.title)), s("gap"), pic.btn ? btn(pic.btn, true) : null), pic.desc ? s("pd", pic.desc) : null,
+      pic.tabs ? s("tabs", ...pic.tabs.map((t, i) => mark(t, s("tab" + (i === (pic.tab || 0) ? " on" : ""), t)))) : null,
+      pic.find ? s("find", picIcon("search"), pic.find) : null,
+      pic.menu ? s("mpos right", menu(pic.menu)) : null,
+      pic.cards ? s("grid", ...pic.cards.map(([name, desc, act]) => mark(name, s("pc", s("pci", picIconOf(name)), h("b", {}, name), h("small", {}, desc), act ? btn(act) : null)))) : null,
+      pic.rows ? s("rows", ...pic.rows.map(([name, desc, val]) => mark(name, s("pr", picIconOf(name), s("", h("b", {}, name), desc ? h("small", {}, desc) : null), val ? s("v", val) : null)))) : null)),
+    set: () => win(s("set", s("stabs", ...pic.tabs.map(t => mark(t, s("ni" + (t === pic.on ? " on" : ""), picIconOf(t), s("", t))))),
+      s("sbody", s("sh", pic.on), ...pic.rows.map(([name, desc, v]) => mark(name, s("sr", s("", h("b", {}, name), desc ? h("small", {}, desc) : null),
+        typeof v === "boolean" ? s("sw" + (v ? " on" : ""), h("em", {}, v ? "켬" : "끔"), h("i", {})) : /^\d+%$/.test(v || "") ? s("pb", h("i", {style: {width: v}}), h("em", {}, v + " 사용")) : v ? s("sel", v, " ▾") : null)))))),
+    form: () => win(s("dim", s("dlg", s("dt", pic.title, s("gap"), s("x", "✕")), pic.desc ? s("pd", pic.desc) : null,
+      ...pic.fields.map(([name, v]) => mark(name, s("fd", h("small", {}, name), Array.isArray(v) ? s("rs", ...v.map(([n, d, on]) => mark(n, s("ro" + (on ? " on" : ""), h("i", {}), s("", h("b", {}, n), d ? h("small", {}, d) : null)))))
+        : s("inp" + (v.length > 40 ? " big" : ""), v)))),
+      s("dbs", pic.cancel === false ? null : s("btn", "취소"), btn(pic.btn, true))))),
+    sheet: () => [s("bar x", s("dots", h("i", {}), h("i", {}), h("i", {})), s("url", pic.name)), s("fxb", s("cell", pic.at || "A1"), h("em", {}, "fx"), mark(pic.fx || "", s("ff", pic.fx || ""))),
+      s("tw", h("table", {}, h("tr", {}, h("th", {}), ...pic.rows[0].map((_, i) => h("th", {}, "ABCDEFGH"[i]))), ...pic.rows.map((r, i) => h("tr", {class: i === 0 && !pic.bad ? "q-hd" : null}, h("th", {}, String(i + 1)),
+        ...r.map((t, j) => { const id = "ABCDEFGH"[j] + (i + 1); return mark(id, h("td", {class: q((id === pic.at ? "at" : "") + (/^[\d,.]+$/.test(t) ? " num" : "") + (pic.bad && !t ? " no" : ""))}, t)); }))))),
+      s("tabsx", s("on", pic.tab || "Sheet1"), pic.bad ? s("warn", "이대로는 AI 가 헷갈립니다") : null)],
+    doc: () => [s("bar x", s("dots", h("i", {}), h("i", {}), h("i", {})), s("url", pic.name), s("gap"), pic.btn ? btn(pic.btn) : null), s("paper", s("sheet1", ...paper(pic.blocks)))],
+    term: () => [s("bar x", s("dots", h("i", {}), h("i", {}), h("i", {})), s("url", pic.title || "Claude Code — 내 프로젝트")), s("tm", ...pic.lines.map(([d, t]) => mark(t, s("l " + d, s("pf", {in: "❯", tool: "●", sub: "⎿", add: "+", del: "-", pick: "❯", opt: " "}[d] || ""), s("", t))))),
+      pic.input != null ? s("tin", s("pf", "❯"), mark("입력창", s("", pic.input, s("caret")))) : null],
+    vs: () => [["no", "이렇게 쓰면", pic.a], ["yes", "이렇게 바꾸면", pic.b]].map(([c, label, [ask, ...bs]]) => s("side " + c, s("vh", c === "no" ? "✕ " + label : "○ " + label), s("talk", s("m me", mark(ask, s("bub", ...rich(ask)))), s("m ai", ...bs.map(block))))),
+    cards: () => pic.items.map(([icon, name, desc, ex]) => mark(name, s("cd", s("ci", picIcon(icon)), h("b", {}, name), s("", desc), ex ? h("small", {}, "예: " + ex) : null))),
+    meter: () => [pic.unit ? s("mu", pic.unit) : null, ...pic.items.map(([name, n, desc]) => mark(name, s("mt", h("b", {}, name), s("mb", ...[1, 2, 3, 4, 5].map(i => h("i", {class: i <= n ? "q-on" : null}))), h("small", {}, desc))))],
+    tree: () => [s("bar x", s("dots", h("i", {}), h("i", {}), h("i", {})), s("url", pic.name)), s("tr", ...pic.items.map(([depth, name, desc]) => mark(name, h("span", {class: "q-tn", style: {paddingLeft: 14 + depth * 22 + "px"}}, picIcon(name.endsWith("/") ? "folder" : "book"), h("b", {}, name), desc ? h("small", {}, desc) : null))))],
+    nb: () => win(s("nbx" + (pic.view ? " vw" : pic.studio ? " st" : ""),
+      s("pn src1", s("pnh", "소스"), pic.view ? s("vd", h("b", {}, pic.view.name), ...pic.view.lines.map(t => mark(t, s("vl" + (t === pic.view.on ? " on" : ""), t))))
+        : s("sl", s("btn", "+ 소스 추가"), ...pic.sources.map(([name, on]) => mark(name, s("so", s("fx x-" + ext(name), ext(name).toUpperCase()), s("", name), s("ck" + (on ? " on" : ""), on ? picIcon("check") : null)))))),
+      s("pn ch1", s("pnh", "채팅"), pic.msgs ? talk(pic.msgs) : s("hello", "소스를 고르고 질문해 보세요"), input()),
+      pic.studio ? s("pn st1", s("pnh", "스튜디오"), s("sg", ...pic.studio.map(t => mark(t, s("sb", picIconOf(t), t)))), pic.menu2 ? menu(pic.menu2) : null, pic.audio ? mark("재생", s("au", s("rb", picIcon("play")), s("", h("b", {}, pic.audio[0]), h("small", {}, pic.audio[1])))) : null) : null)),
   }[pic.k];
-  return draw ? h("div", {class: "pic k-" + pic.k}, ...draw()) : null;
+  if (!draw) return null;
+  box.append(...draw().filter(Boolean));
+  return box;
 }
-// 그림을 볼 수 없는 분께 읽어 줄 말. 해야 할 일은 단계 글에 있으므로 그림에만 있는 내용을 적는다
+// 그림을 볼 수 없는 분께 읽어 줄 말: 장면에 든 글을 차례대로 잇는다
 function tipPicAlt(pic) {
-  const say = {chat: () => (pic.msgs || []).map(([w, t]) => ({me: "나: ", ai: "AI: ", file: "파일: ", note: ""})[w] + t).concat(pic.input ? "입력창: " + pic.input : []),
-    vs: () => ["이렇게 말고: " + pic.a[0], "이렇게: " + pic.b[0]], cards: () => pic.items.map(c => c[1] + ": " + c[2]), flow: () => pic.items,
-    term: () => pic.lines.map(l => l[1]), doc: () => [pic.title, ...pic.lines.filter(Boolean), pic.note].filter(Boolean), meter: () => pic.items.map(c => `${c[0]}: 다섯 칸 중 ${c[1]}칸, ${c[2]}`),
-    set: () => [pic.path.join(" › "), ...pic.rows.map(([t, v]) => t + " " + (v === true ? "켬" : v === false ? "끔" : v))], form: () => pic.fields.map(f => f.join(": ")),
-    table: () => [pic.head.join(", "), ...pic.rows.map(r => r.join(", "))]}[pic.k];
-  return "예시 그림. " + (say ? say().join(". ") : pic.items.filter(Boolean).join(", ")) + (pic.hit ? `. 표시한 곳: ${pic.hit}` : "");
+  const out = [], KEY = {me: "나", ai: "AI"};
+  const walk = v => {
+    if (typeof v === "string") { if (v.trim() && !out.includes(v)) out.push(v.replace(/\*\*/g, "")); }
+    else if (typeof v === "boolean") out.push(v ? "켬" : "끔");
+    else if (Array.isArray(v)) { if (KEY[v[0]]) { out.push(KEY[v[0]] + ": " + String(typeof v[1] === "string" ? v[1] : "").replace(/\*\*/g, "")); v.slice(typeof v[1] === "string" ? 2 : 1).forEach(walk); } else v.forEach(walk); }
+    else if (v && typeof v === "object") Object.values(v).forEach(walk);
+  };
+  if (pic.k === "vs") { out.push("이렇게 쓰면: " + pic.a[0]); walk(pic.a.slice(1)); out.push("이렇게 바꾸면: " + pic.b[0]); walk(pic.b.slice(1)); }
+  else if (pic.k === "meter" ) for (const [n, v, d] of pic.items) out.push(`${n}: 다섯 칸 중 ${v}칸, ${d}`);
+  else for (const [k, v] of Object.entries(pic)) if (!["k", "hit", "cap", "tab", "at", "bad", "more", "cancel"].includes(k)) walk(v);
+  return "다시 그린 예시 화면. " + out.join(". ").slice(0, 900) + (pic.hit ? `. 표시한 곳: ${pic.hit}` : "");
 }
-function tipFigure(pic) {
-  const el = tipPic(pic);
-  return el ? h("figure", {role: "img", "aria-label": tipPicAlt(pic)}, el) : null;
+function tipFigure(pic, tool) {
+  const el = tipPic(pic, tool);
+  return el ? h("figure", {}, h("div", {role: "img", "aria-label": tipPicAlt(pic)}, el), pic.cap ? h("figcaption", {}, pic.cap) : null) : null;
 }
 
 const tipTags = (t, level) => h("span", {class: "tip-tags"}, level ? h("span", {class: "lv " + t.level}, TIP_LEVEL[t.level][0]) : null, h("span", {class: "topic"}, tipTool(t.tool).name), h("span", {class: "area"}, TIP_TOPIC[t.topic]));
 function tipRow(t) {
   const link = h("a", {href: "#t-" + t.id}, t.title), more = h("span", {class: "tip-more"}, `그림 ${t.steps.length}장으로 따라 하기`);
   return tipUi.look === "box"
-    ? h("li", {class: "card tip-box"}, h("div", {class: "tip-thumb", "aria-hidden": "true"}, tipPic(t.steps[0].pic)), tipTags(t), h("h4", {}, link), h("p", {}, t.body), more)
+    ? h("li", {class: "card tip-box"}, h("div", {class: "tip-thumb", "aria-hidden": "true"}, tipPic((t.steps.find(x => x.pic.k !== "vs" && x.pic.k !== "form") || t.steps[0]).pic, t.tool)), tipTags(t), h("h4", {}, link), h("p", {}, t.body), more)
     : h("li", {class: "tip-line"}, h("div", {}, h("h4", {}, link), h("p", {}, t.body)), tipTags(t), more);
 }
 function tipHit(t, over = {}) {
   const f = {...tipUi, ...over}, q = f.q.toLowerCase().split(/\s+/).filter(Boolean);
-  const text = [t.title, t.body, t.conditions, ...t.steps.flatMap(s => [s.text, s.copy]), tipTool(t.tool).name, t.tool, TIP_TOPIC[t.topic]].join(" ").toLowerCase();
+  const text = [t.title, t.body, t.conditions, t.when, t.result, ...t.steps.flatMap(s => [s.title, s.text, s.note, s.copy]), tipTool(t.tool).name, t.tool, TIP_TOPIC[t.topic]].join(" ").toLowerCase();
   return (f.tool === "all" || t.tool === f.tool) && (f.level === "all" || t.level === f.level) && (f.topic === "all" || t.topic === f.topic) && q.every(w => text.includes(w));
 }
 function tipWait() {   // 아직 못 읽었을 때 보여 줄 말
@@ -1264,12 +1578,14 @@ function renderTip(t) {
   const nav = (x, label, cls) => x ? h("a", {class: cls, href: "#t-" + x.id}, h("small", {}, label), x.title) : h("span", {});
   view.replaceChildren(back, h("article", {class: "tip-read"},
     tipTags(t, true), h("h2", {tabindex: "-1"}, t.title), h("p", {class: "lead"}, t.body),
+    t.when || t.result ? h("dl", {class: "tip-why"}, t.when ? h("div", {}, h("dt", {}, "이럴 때 쓰세요"), h("dd", {}, t.when)) : null, t.result ? h("div", {}, h("dt", {}, "다 하면"), h("dd", {}, t.result)) : null) : null,
     t.conditions ? h("p", {class: "need"}, h("b", {}, "먼저 확인하세요 "), t.conditions) : null,
     h("ol", {class: "tip-steps"}, ...t.steps.map((s, k) => h("li", {},
-      h("div", {class: "say"}, h("span", {class: "num", "aria-hidden": "true"}, String(k + 1)), h("p", {}, s.text),
-        s.copy ? h("div", {class: "copy"}, h("pre", {}, s.copy), h("button", {type: "button", "aria-label": `${k + 1}단계 문장 복사`, onclick: () => copyText(s.copy, () => toast("복사했습니다. 입력창에 붙여 넣으세요."), () => toast("복사가 막혀 있습니다. 글을 길게 눌러 직접 복사하세요."))}, "복사")) : null),
-      tipFigure(s.pic)))),
-    h("p", {class: "org"}, "그림은 이해를 돕는 예시입니다. 실제 화면은 모양과 메뉴 이름이 조금 다를 수 있습니다."),
+      h("div", {class: "say"}, h("span", {class: "num", "aria-hidden": "true"}, String(k + 1)), s.title ? h("h3", {}, s.title) : null, h("p", {}, s.text),
+        s.copy ? h("div", {class: "copy"}, h("pre", {}, s.copy), h("button", {type: "button", "aria-label": `${k + 1}단계 문장 복사`, onclick: () => copyText(s.copy, () => toast("복사했습니다. 입력창에 붙여 넣으세요."), () => toast("복사가 막혀 있습니다. 글을 길게 눌러 직접 복사하세요."))}, "복사")) : null,
+        s.note ? h("p", {class: "tip-note"}, s.note) : null),
+      tipFigure(s.pic, t.tool)))),
+    h("p", {class: "org"}, "그림은 실제 화면을 본떠 다시 그린 예시이고, 대화 내용은 지어낸 것입니다. 업데이트나 요금제에 따라 모양과 메뉴 이름이 다를 수 있습니다."),
     h("p", {class: "org"}, h("b", {}, "공식 문서 "), ...t.sources.flatMap((s, k) => [k ? " · " : null, h("a", {href: s.url, target: "_blank", rel: "noopener noreferrer"}, s.title)])),
     h("div", {class: "row"}, h("button", {type: "button", class: "ghost", onclick: () => {
       const url = pageUrl("#t-" + t.id);
@@ -1309,7 +1625,7 @@ function routeTips(hash) {
   return true;
 }
 
-const VIEWS = ["home", "calendar", "map", "tips", "tip", "saved", "detail"], ITEM_VIEWS = ["detail", "tip"];   // ITEM_VIEWS: 목록에서 하나를 연 화면
+const VIEWS = ["home", "calendar", "map", "tips", "tip", "perks", "news", "article", "saved", "detail"], ITEM_VIEWS = ["detail", "tip", "article"];   // ITEM_VIEWS: 목록에서 하나를 연 화면
 let curView = null, fromDetail = null;
 const scrollMem = {};
 function show(name) {
@@ -1320,7 +1636,7 @@ function show(name) {
   for (const v of VIEWS) $("view-" + v).hidden = v !== name;
   document.body.classList.toggle("in-detail", name === "detail");
   for (const a of document.querySelectorAll("[data-nav]")) {
-    if (a.dataset.nav === (name === "tip" ? "tips" : name)) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
+    if (a.dataset.nav === ({tip: "tips", article: "news"}[name] || name)) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
   }
   return changed;
 }
@@ -1339,7 +1655,7 @@ function route() {
   const hash = location.hash;
   const m = /^#c-(c[0-9a-f]{10})$/.exec(hash);
   if (m) { show("detail"); lastItemHash = hash; renderDetail(m[1]); window.scrollTo(0, 0); return; }
-  if (routeTips(hash)) return;
+  if (routeTips(hash) || routeNews(hash) || routePerks(hash)) return;
   if (hash === "#calendar") { const ch = show("calendar"); renderCalendar(); lastListHash = hash; settle(ch); return; }
   const mm = /^#map(?:-([a-z]{2,12}))?$/.exec(hash);
   if (mm) {
@@ -1428,8 +1744,14 @@ async function start() {
   loadSaved(); loadHome();
   const get = p => fetch(DATA + p, {cache: "no-store"}).then(r => { if (!r.ok) throw new Error(p + " " + r.status); return r.json(); });
   try {
-    let listing;
-    [meta, listing] = await Promise.all([get("data/meta.json"), get("data/courses.json")]);
+    let listing, shown = false;   // 소식·혜택은 받지 못해도(null) 공고 화면은 그대로 보인다. 2.5초 넘게 걸리면 먼저 그리고 나중에 채운다
+    const extra = (p, put) => Promise.race([new Promise(r => setTimeout(r, 2500)), get(p).then(v => {
+      put(Array.isArray(v) ? v : null);
+      if (shown) { renderNews(); renderPerkRail(); if (["news", "article", "perks", "calendar"].includes(curView)) route(); }
+    }).catch(() => {})]);
+    news = perks = null;
+    [meta, listing] = await Promise.all([get("data/meta.json"), get("data/courses.json"), extra("data/news.json", v => { news = v; }), extra("data/perks.json", v => { perks = v; })]);
+    shown = true;
     if (!listing || !Array.isArray(listing.courses) || !listing.generated_at) throw new Error("courses format");
     courses = listing.courses; listStamp = listing.generated_at;
   } catch (err) {
@@ -1437,8 +1759,7 @@ async function start() {
     $("count").textContent = "";
     return;
   }
-  try { news = await get("data/news.json"); } catch { news = []; }
-  renderMeta(); renderHero(); renderWeek(); renderNews(); route(); loadTips();
+  renderMeta(); renderHero(); renderWeek(); renderNews(); renderPerkRail(); route(); loadTips();
   for (const id of ["f-region", "f-aud", "f-status", "f-cost", "f-fmt"]) $(id).addEventListener("change", () => {
     if (id === "f-region") ui.area = null;   // 지역을 바꾸면 동네 선택은 풀린다
     location.hash = filterHash();
@@ -1483,7 +1804,7 @@ async function start() {
   });
   addEventListener("hashchange", route);
   // 열어 둔 채 날이 바뀌면 "오래된 내용" 표시와 오늘의 팁을 다시 그린다
-  const newDay = () => { if (tipDoc && tipDay !== todayKst()) { renderTipToday(); if (curView === "tips") renderTips(); } };
+  const newDay = () => { if (tipDoc && tipDay !== todayKst()) { renderTipToday(); if (curView === "tips") renderTips(); } perkTick(); };
   document.addEventListener("visibilitychange", () => { if (!document.hidden) newDay(); });
   setInterval(newDay, 60e3);
   addEventListener("claude:export", e => e.detail.setRows("#cards", courses.map(c => {
