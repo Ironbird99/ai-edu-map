@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>AI 동네</title>
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' https://cdn.jsdelivr.net/npm/pretendard@1.3.9/; font-src https://cdn.jsdelivr.net/npm/pretendard@1.3.9/; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'self'">
-<meta name="aiedu-base" content="v/9d5e9e474709/">
+<meta name="aiedu-base" content="v/4f80482fbcd7/">
 <meta name="description" content="전국 AI 교육 공고와 활용 팁, 혜택, 소식을 한곳에서. 신청 기간과 원문 근거까지 함께">
 <link rel="canonical" href="https://ironbird99.github.io/ai-edu-map/">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
@@ -21,20 +21,21 @@
 
 <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/pretendard@1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
-<link rel="stylesheet" href="v/9d5e9e474709/site.css">
+<link rel="stylesheet" href="v/4f80482fbcd7/site.css">
 </head>
 <body>
 <a class="skip" id="skip" href="#">본문 바로가기</a>
 <header class="top">
   <div class="wrap top-row">
-    <a class="logo" href="#"><svg class="logo-mark" viewBox="0 0 64 64" aria-hidden="true"><path class="m-body" d="M31 7a25 25 0 1 1 0 50H11a5 5 0 0 1-5-5V32A25 25 0 0 1 31 7z" fill="#2f4cff"/><g fill="#fff"><rect x="20" y="22" width="6" height="12" rx="3"/><rect x="36" y="22" width="6" height="12" rx="3"/></g><path d="M20 41c4.500 6.500 17.500 6.500 22 0" fill="none" stroke="#fff" stroke-width="5" stroke-linecap="round"/><circle class="m-dot" cx="53" cy="12" r="8.500" fill="#ff6a2b"/></svg><span>AI 동네</span></a>
+    <a class="logo" href="#"><svg class="logo-mark" viewBox="0 0 64 64" aria-hidden="true"><path d="M29 17V9" stroke="#2f4cff" stroke-width="4" stroke-linecap="round"/><circle cx="29" cy="7" r="5" fill="#ff6a2b"/><rect x="1" y="31" width="9" height="16" rx="4.500" fill="#8fa2ff"/><rect x="48" y="31" width="9" height="16" rx="4.500" fill="#8fa2ff"/><rect x="5" y="15" width="48" height="45" rx="18" fill="#2f4cff"/><rect x="11" y="23" width="36" height="28" rx="13" fill="#fff"/><g fill="#141a33"><circle cx="21" cy="34" r="4.300"/><circle cx="37" cy="34" r="4.300"/></g><g fill="#fff"><circle cx="22.500" cy="32.500" r="1.400"/><circle cx="38.500" cy="32.500" r="1.400"/></g><g fill="#ff9db0"><circle cx="16.500" cy="42" r="3"/><circle cx="41.500" cy="42" r="3"/></g><path d="M24.500 41c2 3.200 7 3.200 9 0" fill="none" stroke="#141a33" stroke-width="3" stroke-linecap="round"/><path class="m-star" d="M54 1c1.300 6.200 3.300 8.200 9 9.500-5.700 1.300-7.700 3.300-9 9.500-1.300-6.200-3.300-8.200-9-9.500 5.700-1.300 7.700-3.300 9-9.500z" fill="#ff8a1f"/></svg><span>AI 동네</span></a>
     <a class="top-saved top-news" href="#news" data-nav="news"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h13v14H6a2 2 0 0 1-2-2zM17 9h3v8a2 2 0 0 1-2 2h-1M7.5 9h6M7.5 12.5h6M7.5 16h4"/></svg>AI 소식</a>
     <a class="top-saved" href="#saved" data-nav="saved"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1-1.1a5.5 5.5 0 0 0-7.8 7.8L12 21l8.8-8.6a5.5 5.5 0 0 0 0-7.8z"/></svg>찜</a>
+    <div class="find"><button type="button" class="my-region" id="my-region" hidden></button>
     <form class="search" id="search" role="search">
       <label for="q" class="sr">공고 검색</label>
       <input id="q" type="search" placeholder="생성형 AI, 영상편집, 서면…" autocomplete="off">
       <button type="submit">검색</button>
-    </form>
+    </form></div>
     <nav class="top-nav" aria-label="화면">
       <a href="#" data-nav="home">홈</a>
       <a href="#calendar" data-nav="calendar">달력</a>
@@ -56,7 +57,7 @@
         <p id="hello-sub"></p>
         <div id="home-region" class="home-region" role="region" aria-label="내 지역" hidden></div>
       </div>
-      <svg class="buddy" viewBox="0 0 150 150" aria-hidden="true"><ellipse cx="75" cy="141" rx="30" ry="5" class="b-shadow"/><path class="b-arm" d="M112 72c12-3 17-13 18-24M38 78c-9 3-14 10-15 18"/><path class="b-body" d="M75 20c-25 0-43 18-43 42 0 32 43 76 43 76s43-44 43-76c0-24-18-42-43-42z"/><circle class="b-face" cx="75" cy="63" r="29"/><path class="b-cap" d="M75 5l39 14-39 14-39-14z"/><path class="b-tassel" d="M106 21v16"/><circle class="b-tassel-end" cx="106" cy="40" r="4"/><g class="b-eyes"><circle cx="65" cy="61" r="3.600"/><circle cx="85" cy="61" r="3.600"/></g><path class="b-smile" d="M66 72c4 6 14 6 18 0"/><g class="b-cheek"><circle cx="57" cy="70" r="4"/><circle cx="93" cy="70" r="4"/></g><g class="acc a-flower" fill="#ff8fb3"><circle cx="45" cy="25" r="5"/><circle cx="54" cy="25" r="5"/><circle cx="57" cy="33" r="5"/><circle cx="49.500" cy="38" r="5"/><circle cx="42" cy="33" r="5"/><circle cx="49.500" cy="31" r="4.500" fill="#ffd65c"/></g><g class="acc a-shades"><path d="M66 60h18" stroke="#141a33" stroke-width="4"/><rect x="51" y="53" width="21" height="15" rx="6" fill="#141a33"/><rect x="78" y="53" width="21" height="15" rx="6" fill="#141a33"/><path d="M56 57l5 0M83 57l5 0" stroke="#fff" stroke-width="2.500" stroke-linecap="round"/></g><g class="acc a-leaf"><path d="M36 22c15-2 26 6 25 21-14 2-24-7-25-21z" fill="#e8752f"/><path d="M41 27l22 19" stroke="#8a3d10" stroke-width="2.500" stroke-linecap="round"/></g><g class="acc a-scarf" fill="#ff6a2b"><rect x="87" y="96" width="12" height="27" rx="5"/><rect x="45" y="91" width="60" height="13" rx="6.500"/><path d="M58 91v13M75 91v13M92 91v13M87 116h12" stroke="#fff" stroke-width="3"/></g><g class="acc a-santa"><path d="M46 32C49 9 68-1 88 6c15 5 24 17 27 31-6-5-11-7-17-3z" fill="#e23b3b"/><rect x="40" y="28" width="68" height="14" rx="7" fill="#fff"/><circle cx="115" cy="39" r="8" fill="#fff"/></g><g class="acc a-purse"><path d="M23 100c-13 8-16 27 0 28 16-1 13-20 0-28z" fill="#e23b3b"/><path d="M14 101h18" stroke="#ffd65c" stroke-width="5" stroke-linecap="round"/><circle cx="23" cy="115" r="4.500" fill="#ffd65c"/></g></svg>
+      <svg class="buddy" viewBox="0 0 150 150" aria-hidden="true"><ellipse cx="75" cy="141" rx="30" ry="5" class="b-shadow"/><path class="b-arm" d="M98 108c12-1 19-9 20-20M52 108c-8 2-13 7-15 15"/><rect class="b-body" x="51" y="88" width="48" height="49" rx="19"/><g class="b-ear"><rect x="28" y="51" width="12" height="24" rx="6"/><rect x="110" y="51" width="12" height="24" rx="6"/></g><rect class="b-body" x="34" y="25" width="82" height="70" rx="29"/><rect class="b-face" x="44" y="39" width="62" height="46" rx="21"/><text class="b-ai" x="70" y="125" text-anchor="middle">AI</text><path class="b-cap" d="M75 5l39 14-39 14-39-14z"/><path class="b-tassel" d="M106 21v16"/><circle class="b-tassel-end" cx="106" cy="40" r="4"/><g class="b-eyes"><circle cx="62" cy="59" r="6"/><circle cx="88" cy="59" r="6"/></g><g class="b-face"><circle cx="64" cy="57" r="2"/><circle cx="90" cy="57" r="2"/></g><path class="b-smile" d="M68 70c3 5 11 5 14 0"/><g class="b-cheek"><circle cx="54" cy="71" r="4.500"/><circle cx="96" cy="71" r="4.500"/></g><g class="acc a-flower" fill="#ff8fb3"><circle cx="45" cy="25" r="5"/><circle cx="54" cy="25" r="5"/><circle cx="57" cy="33" r="5"/><circle cx="49.500" cy="38" r="5"/><circle cx="42" cy="33" r="5"/><circle cx="49.500" cy="31" r="4.500" fill="#ffd65c"/></g><g class="acc a-shades"><path d="M66 60h18" stroke="#141a33" stroke-width="4"/><rect x="51" y="53" width="21" height="15" rx="6" fill="#141a33"/><rect x="78" y="53" width="21" height="15" rx="6" fill="#141a33"/><path d="M56 57l5 0M83 57l5 0" stroke="#fff" stroke-width="2.500" stroke-linecap="round"/></g><g class="acc a-leaf"><path d="M36 22c15-2 26 6 25 21-14 2-24-7-25-21z" fill="#e8752f"/><path d="M41 27l22 19" stroke="#8a3d10" stroke-width="2.500" stroke-linecap="round"/></g><g class="acc a-scarf" fill="#ff6a2b"><rect x="87" y="96" width="12" height="27" rx="5"/><rect x="45" y="91" width="60" height="13" rx="6.500"/><path d="M58 91v13M75 91v13M92 91v13M87 116h12" stroke="#fff" stroke-width="3"/></g><g class="acc a-santa"><path d="M46 32C49 9 68-1 88 6c15 5 24 17 27 31-6-5-11-7-17-3z" fill="#e23b3b"/><rect x="40" y="28" width="68" height="14" rx="7" fill="#fff"/><circle cx="115" cy="39" r="8" fill="#fff"/></g><g class="acc a-purse"><path d="M23 100c-13 8-16 27 0 28 16-1 13-20 0-28z" fill="#e23b3b"/><path d="M14 101h18" stroke="#ffd65c" stroke-width="5" stroke-linecap="round"/><circle cx="23" cy="115" r="4.500" fill="#ffd65c"/></g></svg>
       <div class="quick" id="quick" role="group" aria-label="빠르게 찾기"></div>
     </div></div>
 
@@ -210,6 +211,6 @@
 </nav>
 
 <noscript><p class="wrap">이 페이지는 JavaScript 가 켜져 있어야 공고를 보여 줍니다.</p></noscript>
-<script src="v/9d5e9e474709/app.js"></script>
+<script src="v/4f80482fbcd7/app.js"></script>
 </body>
 </html>
