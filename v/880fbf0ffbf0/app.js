@@ -171,7 +171,7 @@ function saveButton(c) {
     }}, svgHeart());
 }
 
-// ---- 필터와 주소 (#f-…, #c-공고id, #calendar, #map[-시도], #p-장소id, #tips[-도구][-길이], #t-팁id, #saved, #s-찜id.찜id 다른 기기로 옮기기) ----
+// ---- 필터와 주소 (#f-…, #c-공고id, #calendar, #map[-시도], #p-장소id, #tips[-도구][-단계], #t-팁id, #saved, #s-찜id.찜id 다른 기기로 옮기기) ----
 // #f-지역-대상-상태[-분야[-정렬]][~동네키] — 정렬이 기본(마감 임박순)이 아니면 분야 자리에 all 을 채워 붙인다.
 // 동네키는 encodeURIComponent("busan:서면"). 화면에는 textContent 로만 쓰고 비교에만 쓴다.
 // 비용·형식은 이름 붙은 매개변수로 뒤에 붙인다: #f-…?cost=zero&fmt=seminar (옛 주소는 그대로 읽힌다).
@@ -1137,78 +1137,145 @@ function renderDetail(id) {
 
 // ---- 화면 전환 ----
 // ---- AI 활용 팁 (data/tips.json). 공고와 따로 읽어서, 못 읽어도 공고 화면은 그대로 쓴다 ----
-// 주소: #tips[-도구][-quick|-deep], 팁 하나는 #t-<id>. 주제와 검색어는 주소에 넣지 않는다.
-const TIP_KIND = {quick: "짧은 팁", deep: "깊은 팁"};
+// 주소: #tips[-도구][-easy|-basic|-pro] 는 목록, #t-<id> 는 팁 하나(view-tip). 주제·검색어·보기 모양은 주소에 넣지 않는다.
+const TIP_LEVEL = {easy: ["기초", "처음 써 보는 분. 입력창에서 바로 따라 합니다."], basic: ["기본", "메뉴와 설정을 한두 번 눌러 봅니다."], pro: ["심화", "여러 기능을 엮거나 코드 도구를 씁니다."]};
 const TIP_TOPIC = {start: "시작하기", chat: "대화·자료", code: "코드", extend: "플러그인·연결", model: "모델 고르기", prompt: "질문 잘하기", privacy: "개인정보", usage: "사용량"};
-const TIP_OLD_DAYS = 60;   // 확인한 지 이만큼 지나면 다시 확인하라고 알린다
-let tipDoc = null, tipState = "loading", tipDay = null;
-const tipUi = {tool: "all", kind: "all", topic: "all", q: "", open: null, missing: false};
+const TIP_LOOK_KEY = "aiedu-tiplook-v1";
+let tipDoc = null, tipState = "loading", tipDay = null, lastTipsHash = "#tips", tipsWaiting = null;
+const tipUi = {tool: "all", level: "all", topic: "all", q: "", look: "list"};
+try { if (localStorage.getItem(TIP_LOOK_KEY) === "box") tipUi.look = "box"; } catch { /* 저장이 막히면 늘 리스트로 시작 */ }
 const tipTool = id => tipDoc.tools.find(t => t.id === id);
-const tipOld = t => dnum(todayKst()) - dnum(t.checked_at) > TIP_OLD_DAYS;
-const tipsHash = (tool, kind) => "#tips" + (tool !== "all" ? "-" + tool : "") + (kind !== "all" ? "-" + kind : "");
+const tipsHash = (tool, level) => "#tips" + (tool !== "all" ? "-" + tool : "") + (level !== "all" ? "-" + level : "");
 async function loadTips() {
   tipState = "loading";
   try {
     const r = await fetch(DATA + "data/tips.json", {cache: "no-store"});
     if (!r.ok) throw new Error("tips " + r.status);
     const doc = await r.json();
-    if (!Array.isArray(doc.tools) || !Array.isArray(doc.tips)) throw new Error("tips format");
+    if (!Array.isArray(doc.tools) || !Array.isArray(doc.tips) || !doc.tips.every(t => TIP_LEVEL[t.level] && Array.isArray(t.steps))) throw new Error("tips format");
+    const order = Object.keys(TIP_LEVEL);
+    doc.tips = order.flatMap(l => doc.tips.filter(t => t.level === l));   // 목록과 이전·다음이 같은 차례를 쓴다
     tipDoc = doc; tipState = "ok";
   } catch { tipDoc = null; tipState = "failed"; }
   renderTipToday();
-  if (curView === "tips") route();
+  if (curView === "tips" || curView === "tip") route();
 }
-function tipCard(t) {
-  const old = tipOld(t), open = tipUi.open === t.id;
-  return h("li", {class: "card tip", id: "tip-" + t.id},
-    h("div", {class: "tip-tags"}, h("span", {class: "topic"}, tipTool(t.tool).name), h("span", {class: "fmt"}, TIP_KIND[t.kind]),
-      h("span", {class: "area"}, TIP_TOPIC[t.topic])),
-    h("h3", {tabindex: "-1"}, t.title), h("p", {class: "tip-body"}, t.body),
-    t.steps ? h("details", open ? {open: ""} : {}, h("summary", {}, "순서대로 보기"), h("ol", {}, ...t.steps.map(s => h("li", {}, s)))) : null,
-    t.conditions ? h("p", {class: "org"}, h("b", {}, "조건 "), t.conditions) : null,
-    h("p", {class: "org"}, h("b", {}, "공식 문서 "), ...t.sources.flatMap((s, i) => [i ? " · " : null,
-      h("a", {href: s.url, target: "_blank", rel: "noopener noreferrer"}, s.title)])),
-    h("p", {class: old ? "checked warn" : "checked dim"}, old ? `${fmtDay(t.checked_at)} 확인 · 오래된 내용일 수 있으니 공식 문서를 다시 보세요` : `${fmtDay(t.checked_at)} 확인`,
-      h("button", {type: "button", class: "tip-share", "aria-label": `${t.title} 주소 복사`, onclick: () => {
-        const url = pageUrl("#t-" + t.id);
-        copyText(url, () => toast("팁 주소를 복사했습니다."), () => toast("복사가 막혀 있습니다. " + url));
-      }}, "주소 복사")));
+
+// ---- 팁 그림: 장면 설명(src/aiedu/tips.py 의 PICS)을 화면처럼 그린다. 글은 모두 글자 노드라 HTML 이 섞이지 않는다 ----
+function tipPic(pic) {
+  try { return drawPic(pic); } catch { return null; }   // 그림 하나가 잘못돼도 글과 목록은 보이게
 }
-const fmtDay = s => `${s.slice(0, 4)}.${md(s)}`;
+function drawPic(pic) {
+  const mark = (text, cls, ...kids) => h("span", {class: cls + (pic.hit != null && pic.hit === text ? " hit" : "")}, ...(kids.length ? kids : [text]));
+  const item = (t, cls) => t == null ? h("span", {class: cls + " gray"}, h("i", {})) : mark(t, cls);
+  const bar = title => h("span", {class: "p-bar"}, h("i", {}), h("i", {}), h("i", {}), title ? h("b", {}, title) : null);
+  const draw = {
+    chat: () => [h("span", {class: "p-bar"}, h("i", {}), h("i", {}), h("i", {}), pic.top ? mark(pic.top, "p-top") : null),
+      h("span", {class: "p-talk"}, ...(pic.msgs || []).map(([who, t]) => mark(t, "p-msg " + who, who === "file" ? "📄 " + t : t))),
+      pic.input != null || !(pic.msgs || []).length || ["+", "입력창", "보내기", pic.model].includes(pic.hit) ? h("span", {class: "p-input"}, mark("입력창", "p-text" + (pic.input ? "" : " ph"), pic.input || "무엇이든 물어보세요"),
+        h("span", {class: "p-tools"}, mark("+", "p-plus"), pic.model ? mark(pic.model, "p-model", pic.model + " ▾") : null, mark("보내기", "p-send", "↑"))) : null],
+    menu: () => [h("span", {class: "p-open"}, mark(pic.open, "p-btn")), h("span", {class: "p-menu"}, ...pic.items.map(t => item(t, "p-item")))],
+    side: () => [bar(), h("span", {class: "p-side"}, h("span", {class: "p-nav"}, ...pic.items.map(t => item(t, "p-item"))),
+      h("span", {class: "p-main"}, pic.title ? h("b", {}, pic.title) : null, h("i", {class: "ln"}), h("i", {class: "ln s"}), pic.btn ? mark(pic.btn, "p-btn") : null))],
+    set: () => [h("span", {class: "p-path"}, ...pic.path.flatMap((t, i) => [i ? " › " : null, mark(t, "p-crumb")])),
+      ...pic.rows.map(([t, v]) => h("span", {class: "p-row" + (pic.hit === t ? " hit" : "")}, h("span", {}, t),
+        typeof v === "boolean" ? h("span", {class: "p-sw" + (v ? " on" : "")}, h("em", {}, v ? "켬" : "끔"), h("i", {})) : h("span", {class: "p-val"}, v)))],
+    form: () => [h("b", {class: "p-title"}, pic.title), ...pic.fields.map(([t, v]) => h("span", {class: "p-field" + (pic.hit === t ? " hit" : "")}, h("small", {}, t), h("span", {}, v))),
+      pic.btn ? mark(pic.btn, "p-btn main") : null],
+    vs: () => [h("span", {class: "p-vs no"}, h("b", {}, "✕ 이렇게 말고"), h("span", {}, pic.a[0])), h("span", {class: "p-vs yes"}, h("b", {}, "○ 이렇게"), h("span", {}, pic.b[0]))],
+    cards: () => pic.items.map(([icon, name, text]) => h("span", {class: "p-card" + (pic.hit === name ? " hit" : "")}, h("span", {class: "p-ico"}, icon), h("span", {}, h("b", {}, name), text))),
+    term: () => [bar("명령 창"), ...pic.lines.map(([d, t]) => mark(t, "p-line " + d, d === "in" ? "> " + t : t))],
+    flow: () => pic.items.flatMap((t, i) => [i ? h("span", {class: "p-arrow"}, "→") : null, mark(t, "p-node")]),
+    table: () => [h("table", {class: pic.bad ? "bad" : ""}, h("tr", {}, ...pic.head.map(t => h("th", {}, t))), ...pic.rows.map(r => h("tr", {}, ...r.map(t => h("td", {}, t)))))],
+    doc: () => [h("b", {class: "p-title"}, pic.title), ...pic.lines.map(t => t == null ? h("i", {class: "ln"}) : mark(t, "p-para")), pic.note ? mark(pic.note, "p-note") : null],
+    meter: () => pic.items.map(([name, n, text]) => h("span", {class: "p-meter" + (pic.hit === name ? " hit" : "")}, h("b", {}, name), h("span", {class: "p-dots"}, ...[1, 2, 3, 4, 5].map(i => h("i", {class: i <= n ? "on" : ""}))), h("span", {}, text))),
+  }[pic.k];
+  return draw ? h("div", {class: "pic k-" + pic.k}, ...draw()) : null;
+}
+// 그림을 볼 수 없는 분께 읽어 줄 말. 해야 할 일은 단계 글에 있으므로 그림에만 있는 내용을 적는다
+function tipPicAlt(pic) {
+  const say = {chat: () => (pic.msgs || []).map(([w, t]) => ({me: "나: ", ai: "AI: ", file: "파일: ", note: ""})[w] + t).concat(pic.input ? "입력창: " + pic.input : []),
+    vs: () => ["이렇게 말고: " + pic.a[0], "이렇게: " + pic.b[0]], cards: () => pic.items.map(c => c[1] + ": " + c[2]), flow: () => pic.items,
+    term: () => pic.lines.map(l => l[1]), doc: () => [pic.title, ...pic.lines.filter(Boolean), pic.note].filter(Boolean), meter: () => pic.items.map(c => `${c[0]}: 다섯 칸 중 ${c[1]}칸, ${c[2]}`),
+    set: () => [pic.path.join(" › "), ...pic.rows.map(([t, v]) => t + " " + (v === true ? "켬" : v === false ? "끔" : v))], form: () => pic.fields.map(f => f.join(": ")),
+    table: () => [pic.head.join(", "), ...pic.rows.map(r => r.join(", "))]}[pic.k];
+  return "예시 그림. " + (say ? say().join(". ") : pic.items.filter(Boolean).join(", ")) + (pic.hit ? `. 표시한 곳: ${pic.hit}` : "");
+}
+function tipFigure(pic) {
+  const el = tipPic(pic);
+  return el ? h("figure", {role: "img", "aria-label": tipPicAlt(pic)}, el) : null;
+}
+
+const tipTags = (t, level) => h("span", {class: "tip-tags"}, level ? h("span", {class: "lv " + t.level}, TIP_LEVEL[t.level][0]) : null, h("span", {class: "topic"}, tipTool(t.tool).name), h("span", {class: "area"}, TIP_TOPIC[t.topic]));
+function tipRow(t) {
+  const link = h("a", {href: "#t-" + t.id}, t.title), more = h("span", {class: "tip-more"}, `그림 ${t.steps.length}장으로 따라 하기`);
+  return tipUi.look === "box"
+    ? h("li", {class: "card tip-box"}, h("div", {class: "tip-thumb", "aria-hidden": "true"}, tipPic(t.steps[0].pic)), tipTags(t), h("h4", {}, link), h("p", {}, t.body), more)
+    : h("li", {class: "tip-line"}, h("div", {}, h("h4", {}, link), h("p", {}, t.body)), tipTags(t), more);
+}
+function tipHit(t, over = {}) {
+  const f = {...tipUi, ...over}, q = f.q.toLowerCase().split(/\s+/).filter(Boolean);
+  const text = [t.title, t.body, t.conditions, ...t.steps.flatMap(s => [s.text, s.copy]), tipTool(t.tool).name, t.tool, TIP_TOPIC[t.topic]].join(" ").toLowerCase();
+  return (f.tool === "all" || t.tool === f.tool) && (f.level === "all" || t.level === f.level) && (f.topic === "all" || t.topic === f.topic) && q.every(w => text.includes(w));
+}
+function tipWait() {   // 아직 못 읽었을 때 보여 줄 말
+  return tipState === "loading" ? h("p", {class: "empty"}, "팁을 불러오는 중입니다.")
+    : h("p", {class: "empty"}, "팁을 불러오지 못했습니다. ", h("button", {type: "button", class: "ghost", onclick: () => { loadTips(); route(); }}, "다시 시도"));
+}
 function renderTips() {
-  const list = $("tips-cards"), ready = tipState === "ok";
-  for (const id of ["tips-tools", "tips-kinds"]) $(id).hidden = !ready;
-  document.querySelector(".tips-bar").hidden = !ready;
+  const list = $("tips-list"), ready = tipState === "ok";
+  for (const id of ["tips-tools", "tips-levels", "tips-bar"]) $(id).hidden = !ready;
   $("tips-intro").hidden = true;
-  if (!ready) {
-    $("tips-count").textContent = "";
-    list.replaceChildren(tipState === "loading" ? emptyItem("팁을 불러오는 중입니다.")
-      : h("li", {class: "empty"}, "팁을 불러오지 못했습니다. ", h("button", {type: "button", class: "ghost", onclick: () => { loadTips(); renderTips(); }}, "다시 시도")));
-    return;
-  }
-  const q = tipUi.q.toLowerCase().split(/\s+/).filter(Boolean);
-  const hit = (t, over = {}) => {
-    const f = {...tipUi, ...over};
-    const text = [t.title, t.body, t.conditions, ...(t.steps || []), tipTool(t.tool).name, TIP_TOPIC[t.topic]].join(" ").toLowerCase();
-    return (f.tool === "all" || t.tool === f.tool) && (f.kind === "all" || t.kind === f.kind) && (f.topic === "all" || t.topic === f.topic) && q.every(w => text.includes(w));
-  };
-  const n = over => tipDoc.tips.filter(t => hit(t, over)).length;
-  const go = (tool, kind) => { const to = tipsHash(tool, kind); if (location.hash === to) route(); else location.hash = to; };
+  if (!ready) { $("tips-count").textContent = ""; list.replaceChildren(tipWait()); return; }
+  const n = over => tipDoc.tips.filter(t => tipHit(t, over)).length;
+  const go = (tool, level) => { const to = tipsHash(tool, level); if (location.hash === to) route(); else location.hash = to; };
   // 단추를 새로 그리므로, 키보드로 누른 단추 자리에 포커스를 돌려놓는다
-  const box = document.activeElement && document.activeElement.closest("#tips-tools,#tips-kinds");
+  const box = document.activeElement && document.activeElement.closest("#tips-tools,#tips-levels,#tips-look");
   const at = box ? [...box.children].indexOf(document.activeElement) : -1;
   const btn = (on, label, act) => h("button", {type: "button", "aria-pressed": String(on), onclick: act}, label);
-  $("tips-tools").replaceChildren(btn(tipUi.tool === "all", `전체 ${n({tool: "all"})}`, () => go("all", tipUi.kind)),
-    ...tipDoc.tools.map(t => btn(tipUi.tool === t.id, `${t.name} ${n({tool: t.id})}`, () => go(t.id, tipUi.kind))));
-  $("tips-kinds").replaceChildren(...["all", "quick", "deep"].map(k => btn(tipUi.kind === k, `${k === "all" ? "모두" : TIP_KIND[k]} ${n({kind: k})}`, () => go(tipUi.tool, k))));
+  $("tips-tools").replaceChildren(btn(tipUi.tool === "all", `전체 ${n({tool: "all"})}`, () => go("all", tipUi.level)),
+    ...tipDoc.tools.map(t => btn(tipUi.tool === t.id, `${t.name} ${n({tool: t.id})}`, () => go(t.id, tipUi.level))));
+  $("tips-levels").replaceChildren(...["all", ...Object.keys(TIP_LEVEL)].map(k => btn(tipUi.level === k, `${k === "all" ? "모든 단계" : TIP_LEVEL[k][0]} ${n({level: k})}`, () => go(tipUi.tool, k))));
+  $("tips-look").replaceChildren(...[["list", "☰ 리스트"], ["box", "▦ 박스"]].map(([k, label]) => btn(tipUi.look === k, label, () => {
+    tipUi.look = k;
+    try { localStorage.setItem(TIP_LOOK_KEY, k); } catch { /* 저장이 막힌 환경: 이번 방문 동안만 */ }
+    renderTips();
+  })));
   if (at >= 0 && box.children[at]) box.children[at].focus({preventScroll: true});
   const topics = Object.keys(TIP_TOPIC).filter(k => tipDoc.tips.some(t => t.topic === k));
   $("tips-topic").replaceChildren(h("option", {value: "all"}, "전체"), ...topics.map(k => h("option", {value: k}, `${TIP_TOPIC[k]} (${n({topic: k})})`)));
   $("tips-topic").value = tipUi.topic;
   if (tipUi.tool !== "all") { $("tips-intro").hidden = false; $("tips-intro").textContent = tipTool(tipUi.tool).intro; }
-  const rows = tipDoc.tips.filter(t => hit(t));
-  $("tips-count").textContent = (tipUi.missing ? "찾는 팁이 없거나 내려졌습니다. 다른 팁을 보여 드립니다. " : "") + `팁 ${rows.length}개`;
-  list.replaceChildren(...(rows.length ? rows.map(tipCard) : [emptyItem("조건에 맞는 팁이 없습니다. 검색어나 주제를 바꿔 보세요.")]));
+  const rows = tipDoc.tips.filter(t => tipHit(t));
+  $("tips-count").textContent = `팁 ${rows.length}개`;
+  if (!rows.length) { list.replaceChildren(h("p", {class: "empty"}, "조건에 맞는 팁이 없습니다. 검색어나 주제를 바꿔 보세요.")); return; }
+  list.replaceChildren(...Object.entries(TIP_LEVEL).map(([k, [name, who]]) => [k, name, who, rows.filter(t => t.level === k)]).filter(g => g[3].length)
+    .map(([k, name, who, g]) => h("section", {class: "tip-group"}, h("h3", {}, h("span", {class: "lv " + k}, name), ` ${g.length}개 `, h("small", {}, who)),
+      h("ul", {class: tipUi.look === "box" ? "cards tips" : "tip-lines"}, ...g.map(tipRow)))));
+}
+function renderTip(t) {
+  const view = $("view-tip"), back = h("a", {class: "back", href: lastTipsHash}, "← 팁 목록");
+  if (!t) {
+    view.replaceChildren(back, tipState === "ok" ? h("p", {class: "empty"}, "찾는 팁이 없거나 내려졌습니다. 목록에서 다른 팁을 골라 주세요.") : tipWait());
+    return;
+  }
+  // 목록에서 고른 조건 안에서 이전·다음. 주소로 바로 들어와 조건에 안 맞으면 전체에서 찾는다
+  const near = tipDoc.tips.filter(x => tipHit(x)), all = near.includes(t) ? near : tipDoc.tips, i = all.indexOf(t);
+  const nav = (x, label, cls) => x ? h("a", {class: cls, href: "#t-" + x.id}, h("small", {}, label), x.title) : h("span", {});
+  view.replaceChildren(back, h("article", {class: "tip-read"},
+    tipTags(t, true), h("h2", {tabindex: "-1"}, t.title), h("p", {class: "lead"}, t.body),
+    t.conditions ? h("p", {class: "need"}, h("b", {}, "먼저 확인하세요 "), t.conditions) : null,
+    h("ol", {class: "tip-steps"}, ...t.steps.map((s, k) => h("li", {},
+      h("div", {class: "say"}, h("span", {class: "num", "aria-hidden": "true"}, String(k + 1)), h("p", {}, s.text),
+        s.copy ? h("div", {class: "copy"}, h("pre", {}, s.copy), h("button", {type: "button", "aria-label": `${k + 1}단계 문장 복사`, onclick: () => copyText(s.copy, () => toast("복사했습니다. 입력창에 붙여 넣으세요."), () => toast("복사가 막혀 있습니다. 글을 길게 눌러 직접 복사하세요."))}, "복사")) : null),
+      tipFigure(s.pic)))),
+    h("p", {class: "org"}, "그림은 이해를 돕는 예시입니다. 실제 화면은 모양과 메뉴 이름이 조금 다를 수 있습니다."),
+    h("p", {class: "org"}, h("b", {}, "공식 문서 "), ...t.sources.flatMap((s, k) => [k ? " · " : null, h("a", {href: s.url, target: "_blank", rel: "noopener noreferrer"}, s.title)])),
+    h("div", {class: "row"}, h("button", {type: "button", class: "ghost", onclick: () => {
+      const url = pageUrl("#t-" + t.id);
+      copyText(url, () => toast("팁 주소를 복사했습니다."), () => toast("복사가 막혀 있습니다. " + url));
+    }}, "이 팁 주소 복사")),
+    h("nav", {class: "tip-nav", "aria-label": "다른 팁"}, nav(all[i - 1], "← 이전 팁", "prev"), nav(all[i + 1], "다음 팁 →", "nextt"))));
 }
 function renderTipToday() {   // 날짜로 고르므로 하루 동안 같은 팁이 나온다
   tipDay = todayKst();
@@ -1216,37 +1283,44 @@ function renderTipToday() {   // 날짜로 고르므로 하루 동안 같은 팁
   box.hidden = !tipDoc || !tipDoc.tips.length;
   if (box.hidden) return;
   const t = tipDoc.tips[dnum(todayKst()) % tipDoc.tips.length];
-  $("tip-today-body").replaceChildren(h("p", {class: "org"}, tipTool(t.tool).name + " · " + TIP_KIND[t.kind]),
+  $("tip-today-body").replaceChildren(h("p", {class: "org"}, tipTool(t.tool).name + " · " + TIP_LEVEL[t.level][0]),
     h("h3", {}, h("a", {href: "#t-" + t.id}, t.title)), h("p", {}, t.body), h("p", {}, h("a", {href: "#tips"}, "팁 모두 보기")));
 }
 function routeTips(hash) {
   const one = /^#t-([a-z][a-z0-9-]{2,50})$/.exec(hash);
-  if (!one && !/^#tips(-|$)/.test(hash)) return false;
-  const tip = one && tipDoc ? tipDoc.tips.find(t => t.id === one[1]) : null;
-  const parts = one ? [] : hash.slice(5).split("-").filter(Boolean);
-  if (one) Object.assign(tipUi, {topic: "all", q: ""});
-  tipUi.tool = tip ? tip.tool : (tipDoc && parts.find(p => tipTool(p))) || "all";
-  tipUi.kind = parts.find(p => TIP_KIND[p]) || "all";
-  tipUi.open = tip ? tip.id : null; tipUi.missing = !!(one && tipDoc && !tip);
+  if (one) {
+    const tip = tipDoc ? tipDoc.tips.find(t => t.id === one[1]) : null, moved = lastItemHash !== hash || curView !== "tip";
+    show("tip"); lastItemHash = hash; renderTip(tip);
+    if (moved) window.scrollTo(0, 0);
+    const title = document.querySelector("#view-tip h2");
+    if (title) title.focus({preventScroll: true});
+    return true;
+  }
+  if (!/^#tips(-|$)/.test(hash)) return false;
+  const parts = hash.slice(5).split("-").filter(Boolean);   // 예전 주소의 -quick, -deep 은 모르는 말이라 '모든 단계'가 된다
+  tipUi.tool = (tipDoc && parts.find(p => tipTool(p))) || "all";
+  tipUi.level = parts.find(p => Object.hasOwn(TIP_LEVEL, p)) || "all";
   if ($("tips-q").value !== tipUi.q) $("tips-q").value = tipUi.q;
-  const ch = show("tips"); renderTips(); lastListHash = hash; settle(ch);
-  const el = tip && $("tip-" + tip.id);
-  if (el) { el.scrollIntoView({block: "start"}); el.querySelector("h3").focus({preventScroll: true}); }
+  const ch = show("tips");
+  renderTips(); lastTipsHash = lastListHash = hash;
+  if (tipState !== "ok") { if (ch) tipsWaiting = {from: fromDetail}; return true; }   // 목록이 그려진 뒤에 떠난 자리로 되돌린다
+  if (!ch && tipsWaiting) { fromDetail = tipsWaiting.from; settle(true); } else settle(ch);
+  tipsWaiting = null;
   return true;
 }
 
-const VIEWS = ["home", "calendar", "map", "tips", "saved", "detail"];
+const VIEWS = ["home", "calendar", "map", "tips", "tip", "saved", "detail"], ITEM_VIEWS = ["detail", "tip"];   // ITEM_VIEWS: 목록에서 하나를 연 화면
 let curView = null, fromDetail = null;
 const scrollMem = {};
 function show(name) {
   const changed = curView !== name;
-  if (changed && curView && curView !== "detail") scrollMem[curView] = window.scrollY;
-  fromDetail = curView === "detail" && name !== "detail" ? lastDetailId : null;
+  if (changed && curView && !ITEM_VIEWS.includes(curView)) scrollMem[curView] = window.scrollY;
+  fromDetail = ITEM_VIEWS.includes(curView) && !ITEM_VIEWS.includes(name) ? lastItemHash : null;
   curView = name;
   for (const v of VIEWS) $("view-" + v).hidden = v !== name;
   document.body.classList.toggle("in-detail", name === "detail");
   for (const a of document.querySelectorAll("[data-nav]")) {
-    if (a.dataset.nav === name) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
+    if (a.dataset.nav === (name === "tip" ? "tips" : name)) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
   }
   return changed;
 }
@@ -1256,15 +1330,15 @@ function settle(changed) {
   if (!changed) return;
   if (fromDetail) {
     window.scrollTo(0, scrollMem[curView] || 0);
-    const link = document.querySelector(`#view-${curView} a[href="#c-${fromDetail}"]`);
+    const link = document.querySelector(`#view-${curView} a[href="${fromDetail}"]`);
     if (link) link.focus({preventScroll: true});
   } else window.scrollTo(0, 0);
 }
-let lastDetailId = null;
+let lastItemHash = null;
 function route() {
   const hash = location.hash;
   const m = /^#c-(c[0-9a-f]{10})$/.exec(hash);
-  if (m) { show("detail"); lastDetailId = m[1]; renderDetail(m[1]); window.scrollTo(0, 0); return; }
+  if (m) { show("detail"); lastItemHash = hash; renderDetail(m[1]); window.scrollTo(0, 0); return; }
   if (routeTips(hash)) return;
   if (hash === "#calendar") { const ch = show("calendar"); renderCalendar(); lastListHash = hash; settle(ch); return; }
   const mm = /^#map(?:-([a-z]{2,12}))?$/.exec(hash);
@@ -1336,15 +1410,16 @@ function renderHomeRegion() {
 function renderMeta() {
   const late = Date.now() > Date.parse(meta.delayed_after);
   const banner = $("banner");
-  const partial = (meta.partial_sources || []).length;
+  const partial = (meta.partial_sources || []).filter(s => !s.startsWith("(")).length, unfinished = (meta.partial_sources || []).length > partial;
   if (late) { banner.hidden = false; banner.textContent = `갱신이 늦어지고 있습니다. 마지막 갱신 ${fmtStamp(meta.generated_at)} — 접수 상태가 바뀌었을 수 있으니 원문을 확인하세요.`; }
   else if (partial) { banner.hidden = false; banner.textContent = `이번 갱신에서 기관 사이트 ${partial}곳을 열지 못했습니다. 그곳 공고는 지난번에 확인한 내용이니, 신청 전 원문을 한 번 더 확인하세요.`; }
+  else if (unfinished) { banner.hidden = false; banner.textContent = "이번 갱신은 일부 지역만 확인했습니다. 나머지 공고는 지난번에 확인한 내용이니, 신청 전 원문을 한 번 더 확인하세요."; }
   $("foot").replaceChildren(...[
     h("p", {}, `사이트 갱신 ${fmtStamp(meta.generated_at)} · 자동 갱신 ${meta.schedule_text}`),
     h("p", {}, `공고 ${meta.course_count}건 · 규칙 버전 ${meta.rules_version} · 실행 ${meta.run_id || "-"}`),
     h("p", {}, "공고 내용의 권리는 각 기관에 있으며, 이 사이트는 요약과 짧은 근거 문장, 원문 링크를 제공합니다. 신청 전에 원문을 꼭 확인하세요."),
     h("details", {}, h("summary", {}, "개인정보와 저장되는 정보"),
-      h("p", {}, "회원 가입, 광고, 방문 분석 도구가 없습니다. 찜 목록과 내 지역은 이 브라우저에만 저장되고 운영자에게 전송되지 않습니다. 브라우저의 사이트 데이터를 지우면 함께 지워집니다."),
+      h("p", {}, "회원 가입, 광고, 방문 분석 도구가 없습니다. 찜 목록, 내 지역, 팁 보기 모양은 이 브라우저에만 저장되고 운영자에게 전송되지 않습니다. 브라우저의 사이트 데이터를 지우면 함께 지워집니다."),
       h("p", {}, "사이트를 제공하는 회사는 보안을 위해 접속 IP 주소를 기록할 수 있고, 글꼴을 내려받을 때 Google에 접속 정보가 전달됩니다.")),
     meta.report_url ? h("p", {}, h("a", {href: reportUrl("[정정·삭제 요청] ", "대상 공고나 화면:\n요청 내용과 이유:\n\n※ 누구나 볼 수 있는 게시판입니다. 개인정보는 적지 마세요."), target: "_blank", rel: "noopener noreferrer"}, "정정·삭제 요청")) : null].filter(Boolean));
 }
