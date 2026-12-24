@@ -1,5 +1,5 @@
 {
-// AI 배움지도 — 데이터(data/*.json)를 읽어 textContent 로만 그린다. 상태 규칙은 Python 이 만든 status_timeline 에서 고르기만 한다.
+// AI 동네 — 데이터(data/*.json)를 읽어 textContent 로만 그린다. 상태 규칙은 Python 이 만든 status_timeline 에서 고르기만 한다.
 const $ = id => document.getElementById(id);
 // 공개 웹사이트에서는 데이터가 v/<버전>/ 아래에 있다(webdist.py). 없으면 이 페이지와 같은 자리
 const DATA = (document.querySelector('meta[name="aiedu-base"]') || {}).content || "";
@@ -277,8 +277,9 @@ function matchesBase(c, st, over = {}) {
   if (want === "all") return true;
   if (want === "active") return ACTIVE(st);
   if (want === "ended") return !ACTIVE(st);
-  return st.status === want;
+  return want === "soon" ? isSoon(c, st) : st.status === want;
 }
+const isSoon = (c, st) => { const n = daysLeft(c.application && c.application.end); return st.status === "open" && n != null && n >= 0 && n <= 7; };
 function matches(c, st, over) {
   if (!matchesBase(c, st, over)) return false;
   if (ui.topic !== "all" && !topicsOf(c).includes(ui.topic)) return false;
@@ -334,70 +335,82 @@ function isNew(c) {
   const n = dnum(todayKst()) - dnum(kst(new Date(c.first_seen_at)).slice(0, 10));
   return n >= 0 && n <= 2;
 }
+// 공고 보기 모양: 같은 카드를 CSS(.cards.lines)로 한 줄씩 또는 상자로 놓는다. 홈 목록과 찜 목록이 함께 바뀐다. 처음은 리스트.
+const CARD_LOOK_KEY = "aiedu-cardlook-v1";
+let cardLook = "list";
+try { if (localStorage.getItem(CARD_LOOK_KEY) === "box") cardLook = "box"; } catch { /* 저장이 막히면 늘 리스트로 시작 */ }
+const lookButtons = (now, pick) => [["list", "☰ 리스트"], ["box", "▦ 박스"]].map(([k, label]) =>
+  h("button", {type: "button", "aria-pressed": String(now === k), onclick: () => pick(k)}, label));
+function renderCardLook() {
+  for (const id of ["cards", "saved-cards"]) $(id).classList.toggle("lines", cardLook === "list");
+  for (const id of ["cards-look", "saved-look"]) {
+    const box = $(id), at = [...box.children].indexOf(document.activeElement);
+    box.replaceChildren(...lookButtons(cardLook, k => {
+      cardLook = k;
+      try { localStorage.setItem(CARD_LOOK_KEY, k); } catch { /* 저장이 막힌 환경: 이번 방문 동안만 */ }
+      renderCardLook();
+    }));
+    if (at >= 0) box.children[at].focus({preventScroll: true});
+  }
+}
 function emptyItem(text) { return h("li", {class: "empty"}, text); }
 
-// ---- 홈: 다음 마감, 이번 주, 숫자 ----
-function renderHero() {
-  const rows = homeRows().filter(([c, st]) => showDday(st) && dday(c.application && c.application.end));
-  const scope = defRegion() !== "all" ? " · " + REGION[home] : "";
-  rows.sort((a, b) => cmp(a[0].application.end.date + (a[0].application.end.time || "99"), b[0].application.end.date + (b[0].application.end.time || "99")));
-  const next = $("next");
-  next.classList.remove("unsure", "none");
-  if (!rows.length) {
-    // 접수 중 마감이 없으면 '확인 필요' 중 마감일이 가장 가까운 공고를 보여 준다. D-day 는 상태 규칙대로 쓰지 않는다.
-    const t = todayKst();
-    const check = homeRows().filter(([c, st]) => st.status === "check" && c.application && c.application.end && c.application.end.date >= t)
-      .sort((a, b) => cmp(a[0].application.end.date + (a[0].application.end.time || "99"), b[0].application.end.date + (b[0].application.end.time || "99")));
-    if (!check.length) {
-      next.classList.add("none");
-      next.replaceChildren(h("div", {class: "txt"}, h("p", {class: "kicker"}, "가장 가까운 마감" + scope),
-        h("h1", {}, "지금 마감일이 정해진 공고가 없습니다"), h("p", {class: "meta"}, "아래 목록에서 접수 예정 공고를 보세요.")));
-      return;
-    }
-    const [c, st] = check[0], end = c.application.end;
-    next.classList.add("unsure");
-    next.replaceChildren(h("div", {class: "txt"},
-      h("p", {class: "kicker"}, `원문 확인 필요${scope} · 신청 마감 예정 ${md(end.date)}(${wday(end.date)})` + (end.time ? " " + end.time : "")),
-      h("h1", {}, c.title),
-      h("p", {class: "meta"}, (st.reasons && st.reasons[0] ? st.reasons[0] + " — " : "") + "신청 전에 원문에서 접수 여부를 확인하세요."),
-      h("div", {class: "actions"},
-        h("a", {class: "go", href: c.canonical_url, rel: "noopener noreferrer", target: "_blank"}, "원문 확인"),
-        h("a", {class: "more", href: "#c-" + c.id}, "자세히"))));
-    return;
-  }
-  const [c] = rows[0], end = c.application.end;
-  next.replaceChildren(
-    h("div", {class: "txt"},
-      h("p", {class: "kicker"}, `가장 가까운 마감${scope} · ${md(end.date)}(${wday(end.date)})` + (end.time ? " " + end.time : "")),
-      h("h1", {}, c.title),
-      h("p", {class: "meta"}, [c.organizer, costText(c), placeText(c)].filter(Boolean).join(" · ")),
-      h("div", {class: "actions"},
-        h("a", {class: "go", href: c.canonical_url, rel: "noopener noreferrer", target: "_blank"}, "원문 보고 신청"),
-        h("a", {class: "more", href: "#c-" + c.id}, "자세히"))),
-    h("div", {class: "ring", "aria-hidden": "true"}, h("b", {}, dday(end)), h("span", {}, "남은 날")));
+// ---- 홈: 인사말, 바로 찾기, 이번 주 마감 ----
+// 바로 찾기 단추: [이름, 설명, 아이콘, 상태-정렬 주소, 세는 규칙]. 맞는 공고가 없으면 단추를 두지 않는다.
+const QUICK = [
+  ["무료로 배우기", "조건부 무료 포함", "check", r => `#f-${r}-all-active?cost=zero`, c => COST_FILTER.zero.includes(costOf(c))],
+  ["곧 마감돼요", "7일 안에 마감", "clock", r => `#f-${r}-all-soon`, isSoon],
+  ["새로 나왔어요", "최근 3일", "like", r => `#f-${r}-all-active-all-new`, c => isNew(c)],
+  ["취업 준비해요", "구직자 대상", "user", r => `#f-${r}-jobseeker-active`, c => (c.audience_tags || []).includes(AUD_CODE.jobseeker)],
+  ["누구나 환영해요", "시민 대상", "chat", r => `#f-${r}-citizen-active`, c => (c.audience_tags || []).includes(AUD_CODE.citizen)]
+];
+// 계절 꾸밈: 한국 날짜로 고른다. 기념일이 계절보다 먼저다. 색과 마스코트 차림은 CSS([data-season]), 떠다니는 조각은 여기서 만든다.
+const SEASON_HELLO = {xmas: "메리 크리스마스! ", newyear: "새해 복 많이 받으세요! "};
+const SEASON_BIT = {
+  spring: "M12 22C5 17 4 9 8 3l4 3 4-3c4 6 3 14-4 19z", summer: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z", autumn: "M3 3c11-1 18 6 17 17C9 21 2 14 3 3z",
+  winter: "M12 2v20M3.300 7l17.400 10M20.700 7L3.300 17M9 3.500l3 3 3-3M9 20.500l3-3 3 3", newyear: "M12 2l2.600 7.400L22 12l-7.400 2.600L12 22l-2.600-7.400L2 12l7.400-2.600z"
+};
+SEASON_BIT.xmas = SEASON_BIT.winter;
+function seasonOf(day) {
+  const d = day.slice(5), m = Number(d.slice(0, 2));
+  if (d >= "12-15" && d <= "12-25") return "xmas";
+  if (d >= "12-31" || d <= "01-03") return "newyear";
+  return m >= 3 && m <= 5 ? "spring" : m >= 6 && m <= 8 ? "summer" : m >= 9 && m <= 11 ? "autumn" : "winter";
+}
+function renderSeason(name = seasonOf(todayKst())) {
+  const box = $("hello");
+  if (box.dataset.season === name) return;
+  box.dataset.season = name;
+  const bits = [...Array(14)].map((_, i) => {
+    const size = [14, 22, 17, 26, 12, 20][i % 6] + "px", s = svgEl("svg", {viewBox: "0 0 24 24"}, svgEl("path", {d: SEASON_BIT[name]}));
+    const left = (i * 37 + 4) % 100;   // 글이 있는 왼쪽은 흐리게 둔다
+    return h("span", {style: {opacity: left < 55 ? .28 : .8, left: left + "%", top: (i * 53 + 8) % 92 + "%", width: size, height: size, animationDuration: 7 + i * 5 % 8 + "s", animationDelay: -(i * 1.7) + "s"}}, s);
+  });
+  $("sky").replaceChildren(...bits, ...(name === "xmas" ? [h("div", {class: "lights"}, ...[...Array(18)].map(() => h("i", {})))] : []));
+}
+function renderHello() {
+  renderSeason();
+  const rows = homeRows().filter(([, st]) => ACTIVE(st)), open = rows.filter(([, st]) => st.status === "open").length, r = defRegion();
+  $("hello-title").textContent = (r !== "all" ? REGION[r] + "에서 " : "") + "어떤 AI 교육을 찾으세요?";
+  $("hello-sub").textContent = (SEASON_HELLO[$("hello").dataset.season] || "") + (open ? `지금 신청할 수 있는 공고가 ${open}개 있어요. 아래에서 골라 보세요.` : "지금 접수 중인 공고는 없어요. 곧 열릴 공고를 아래에서 볼 수 있어요.");
+  $("quick").replaceChildren(...QUICK.map(([name, sub, ic, to, test]) => {
+    const n = rows.filter(([c, st]) => test(c, st)).length, target = to(r), on = !ui.q && location.hash === target;
+    return n || on ? h("button", {type: "button", "aria-pressed": String(on), onclick: () => {
+      ui.q = ""; $("q").value = ""; ui.jump = !on;
+      if (location.hash === target && !on) route(); else location.hash = on ? "#" : target;
+    }}, svgEl("svg", {viewBox: "0 0 24 24", "aria-hidden": "true"}, svgEl("path", {d: PIC_ICON[ic]})), h("b", {}, name), h("span", {}, h("i", {class: ic === "like" ? "keep" : null}, sub + " · "), n + "개")) : null;
+  }).filter(Boolean));
 }
 function renderWeek() {
   const t = todayKst(), days = [...Array(7)].map((_, i) => addDays(t, i));
   const ends = new Set(homeRows().filter(([, st]) => ACTIVE(st)).map(([c]) => c.application && c.application.end && c.application.end.date).filter(Boolean));
-  $("week-title").textContent = `이번 주 · ${md(days[0])} – ${md(days[6])}` + (defRegion() !== "all" ? ` · ${REGION[home]}` : "");
+  $("week-title").textContent = "이번 주 마감" + (defRegion() !== "all" ? ` · ${REGION[home]}` : "");
   // 마감이 있는 날은 눌러서 달력의 그날로 간다.
   $("week").replaceChildren(...days.map((d, i) => h(ends.has(d) ? "button" : "div", {class: "day" + (i === 0 ? " today" : ""),
     type: ends.has(d) ? "button" : null,
     "aria-label": `${md(d)} ${wday(d)}요일` + (ends.has(d) ? " · 신청 마감 있음, 달력에서 보기" : ""),
     onclick: ends.has(d) ? () => { ui.calMonth = d.slice(0, 7); ui.calDay = d; location.hash = "#calendar"; } : null},
     h("small", {}, wday(d)), String(Number(d.slice(8))), h("i", {class: ends.has(d) ? "on" : ""}))));
-  const states = homeRows();
-  const open = states.filter(([, s]) => s.status === "open");
-  const soon = open.filter(([c]) => { const n = daysLeft(c.application && c.application.end); return n != null && n >= 0 && n <= 7; });
-  const check = states.filter(([, s]) => s.status === "check");
-  // 숫자 칸을 누르면 그 상태의 목록으로 (접수 중·7일 안 마감은 마감 임박순으로 같은 목록).
-  const stat = (cls, n, label, status) => h("button", {type: "button", class: cls, "aria-label": `${label} ${n}건 목록 보기`,
-    onclick: () => { ui.topic = "all"; ui.area = null; ui.q = ""; $("q").value = ""; ui.jump = true;
-      const target = `#f-${defRegion()}-all-${status}`;
-      if (location.hash === target) route(); else location.hash = target; }},
-    h("b", {}, String(n)), h("span", {}, label));
-  $("stats").replaceChildren(stat("s1", open.length, "접수 중", "open"), stat("s2", soon.length, "7일 안에 마감", "open"),
-    stat("s3", check.length, "확인 필요", "check"));
 }
 function renderChips() {
   const base = allRows().filter(([c, st]) => matchesBase(c, st) && (!ui.area || areaKey(c) === ui.area));
@@ -409,9 +422,8 @@ function renderChips() {
 function renderList() {
   const rows = sortRows(allRows().filter(([c, st]) => matches(c, st)));
   const key = filterHash() + "|" + ui.q;
-  pagedCards($("cards"), rows, key, c => card(c), "이 조건에 맞는 공고가 없습니다. 조건을 넓혀 보세요.");
-  const parts = [`조건에 맞는 공고 ${rows.length}건 · 전체 ${courses.length}건`];
-  const kids = [h("span", {}, parts[0])];
+  pagedCards($("cards"), rows, key, c => card(c), "이 조건에 맞는 공고가 없어요. 조건을 하나 빼거나 다른 지역을 골라 보세요.");
+  const kids = [h("span", {}, `공고 ${rows.length}개를 찾았어요`, h("i", {}, ` · 전체 ${courses.length}개`))];
   if (ui.area) kids.push(h("button", {type: "button", onclick: () => { ui.area = null; navList(); }}, `동네: ${areaLabel(ui.area)} ✕`));
   if (ui.q) kids.push(h("button", {type: "button", onclick: () => { ui.q = ""; $("q").value = ""; route(); }}, `검색: ${ui.q} ✕`));
   $("count").replaceChildren(...kids);
@@ -999,8 +1011,8 @@ function renderSaved(incoming) {
   }
   box.hidden = true;
   const rows = sortRows(allRows().filter(([c]) => saved.has(c.id)));
-  $("saved-move").hidden = !rows.length;
-  pagedCards($("saved-cards"), rows, "saved", c => card(c), "아직 찜한 과정이 없습니다. 카드 오른쪽 위 하트를 누르면 여기에 모입니다. 로그인은 필요 없습니다.");
+  $("saved-move").hidden = $("saved-look").hidden = !rows.length;
+  pagedCards($("saved-cards"), rows, "saved", c => card(c), "아직 찜한 과정이 없습니다. 공고 오른쪽 하트를 누르면 여기에 모입니다. 로그인은 필요 없습니다.");
 }
 let toastTimer = 0;
 function toast(text) {
@@ -1458,7 +1470,7 @@ function drawPic(pic, tool) {
     return s("nav", s("brand", app.name, picIcon("panel")), ...names.map(t => mark(t, s("ni" + (t === pic.on ? " on" : ""), picIconOf(t), s("", t)))),
       s("nh", "최근"), ...recent.map(t => mark(t, s("ni rc", t))), s("me2", s("av", "나"), "내 계정"));
   };
-  const win = (...kids) => [s("bar", s("dots", h("i", {}), h("i", {}), h("i", {})), s("url", app.url)), s("body", ...kids)];
+  const win = (...kids) => [s("bar", s("dots", h("i", {}), h("i", {}), h("i", {})), s("url", pic.where || app.url)), s("body", ...kids)];
   const btn = (t, main) => mark(t, s("btn" + (main ? " main" : ""), t));
   const paper = bs => bs.map(b => typeof b !== "string" ? block(b) : b.startsWith("# ") ? mark(b.slice(2), s("h1", b.slice(2))) : b.startsWith("## ") ? mark(b.slice(3), s("h2", b.slice(3)))
     : b.startsWith("- ") ? mark(b.slice(2), s("li", s("no", "•"), s("", ...rich(b.slice(2))))) : block(b));
@@ -1550,11 +1562,11 @@ function renderTips() {
   $("tips-tools").replaceChildren(btn(tipUi.tool === "all", `전체 ${n({tool: "all"})}`, () => go("all", tipUi.level)),
     ...tipDoc.tools.map(t => btn(tipUi.tool === t.id, `${t.name} ${n({tool: t.id})}`, () => go(t.id, tipUi.level))));
   $("tips-levels").replaceChildren(...["all", ...Object.keys(TIP_LEVEL)].map(k => btn(tipUi.level === k, `${k === "all" ? "모든 단계" : TIP_LEVEL[k][0]} ${n({level: k})}`, () => go(tipUi.tool, k))));
-  $("tips-look").replaceChildren(...[["list", "☰ 리스트"], ["box", "▦ 박스"]].map(([k, label]) => btn(tipUi.look === k, label, () => {
+  $("tips-look").replaceChildren(...lookButtons(tipUi.look, k => {
     tipUi.look = k;
     try { localStorage.setItem(TIP_LOOK_KEY, k); } catch { /* 저장이 막힌 환경: 이번 방문 동안만 */ }
     renderTips();
-  })));
+  }));
   if (at >= 0 && box.children[at]) box.children[at].focus({preventScroll: true});
   const topics = Object.keys(TIP_TOPIC).filter(k => tipDoc.tips.some(t => t.topic === k));
   $("tips-topic").replaceChildren(h("option", {value: "all"}, "전체"), ...topics.map(k => h("option", {value: k}, `${TIP_TOPIC[k]} (${n({topic: k})})`)));
@@ -1687,7 +1699,7 @@ function route() {
   }
   lastListHash = hash && f ? hash : "#";
   const ch = show("home");
-  renderHomeRegion(); renderChips(); renderFilterCounts(); renderList();
+  renderHello(); renderHomeRegion(); renderChips(); renderFilterCounts(); renderList();
   const r = $("f-region").value, mr = mapRegionFor(r !== "all" ? r : ui.area ? keyRegion(ui.area) : null);
   $("minimap-title").textContent = `${REGION[mr]} 동네 · 눌러서 거르기`;
   renderMap($("minimap"), mr, ui.area, k => { ui.area = k; navList(); });
@@ -1701,7 +1713,7 @@ function loadHome() {
 function setHome(v) {
   home = v; ui.homeOpen = false; ui.area = null; ui.mapRegion = null; ui.mapArea = null; ui.mapPlace = null; ui.mapGroup = null;
   try { localStorage.setItem(HOME_KEY, v); } catch { /* 저장이 막힌 환경: 이번 방문 동안만 */ }
-  renderHero(); renderWeek();
+  renderWeek();
   if ((location.hash || "#") === "#") route(); else location.hash = "#";
 }
 function renderHomeRegion() {
@@ -1712,7 +1724,7 @@ function renderHomeRegion() {
     const pick = (v, label) => h("button", {type: "button", "aria-pressed": String(home === v), onclick: () => setHome(v)}, label);
     box.classList.add("open");
     box.replaceChildren(...[
-      h("p", {}, home ? "내 지역을 바꿉니다." : "어느 지역 공고를 주로 보세요? 고른 지역이 첫 화면·달력·지도의 기준이 됩니다. 이 브라우저에만 저장되고 로그인은 필요 없습니다."),
+      h("p", {}, home ? "어느 지역으로 바꿀까요?" : "어디에서 배우고 싶으세요? 고르면 그 지역부터 보여 드려요. 로그인은 필요 없어요."),
       h("div", {class: "choices", role: "group", "aria-label": "내 지역"},
         ...list.map(([r, n]) => pick(r, `${REGION[r]} ${n}`)), pick("all", "전체 지역")),
       home ? h("button", {type: "button", class: "ghost", onclick: () => { ui.homeOpen = false; renderHomeRegion(); }}, "닫기") : null].filter(Boolean));
@@ -1735,8 +1747,8 @@ function renderMeta() {
     h("p", {}, `공고 ${meta.course_count}건 · 규칙 버전 ${meta.rules_version} · 실행 ${meta.run_id || "-"}`),
     h("p", {}, "공고 내용의 권리는 각 기관에 있으며, 이 사이트는 요약과 짧은 근거 문장, 원문 링크를 제공합니다. 신청 전에 원문을 꼭 확인하세요."),
     h("details", {}, h("summary", {}, "개인정보와 저장되는 정보"),
-      h("p", {}, "회원 가입, 광고, 방문 분석 도구가 없습니다. 찜 목록, 내 지역, 팁 보기 모양은 이 브라우저에만 저장되고 운영자에게 전송되지 않습니다. 브라우저의 사이트 데이터를 지우면 함께 지워집니다."),
-      h("p", {}, "사이트를 제공하는 회사는 보안을 위해 접속 IP 주소를 기록할 수 있고, 글꼴을 내려받을 때 Google에 접속 정보가 전달됩니다.")),
+      h("p", {}, "회원 가입, 광고, 방문 분석 도구가 없습니다. 찜 목록, 내 지역, 공고와 팁의 보기 모양은 이 브라우저에만 저장되고 운영자에게 전송되지 않습니다. 브라우저의 사이트 데이터를 지우면 함께 지워집니다."),
+      h("p", {}, "사이트를 제공하는 회사는 보안을 위해 접속 IP 주소를 기록할 수 있고, 글꼴을 내려받을 때 글꼴 배포 서비스(jsDelivr)에 접속 정보가 전달됩니다.")),
     meta.report_url ? h("p", {}, h("a", {href: reportUrl("[정정·삭제 요청] ", "대상 공고나 화면:\n요청 내용과 이유:\n\n※ 누구나 볼 수 있는 게시판입니다. 개인정보는 적지 마세요."), target: "_blank", rel: "noopener noreferrer"}, "정정·삭제 요청")) : null].filter(Boolean));
 }
 
@@ -1759,7 +1771,7 @@ async function start() {
     $("count").textContent = "";
     return;
   }
-  renderMeta(); renderHero(); renderWeek(); renderNews(); renderPerkRail(); route(); loadTips();
+  renderMeta(); renderWeek(); renderNews(); renderPerkRail(); route(); loadTips();
   for (const id of ["f-region", "f-aud", "f-status", "f-cost", "f-fmt"]) $(id).addEventListener("change", () => {
     if (id === "f-region") ui.area = null;   // 지역을 바꾸면 동네 선택은 풀린다
     location.hash = filterHash();
@@ -1792,6 +1804,7 @@ async function start() {
     if ((location.hash || "#") !== target) location.hash = target; else route();
     $("cards").scrollIntoView({block: "start"});
   });
+  renderCardLook();
   $("q").addEventListener("input", e => { if (!e.target.value) { ui.q = ""; if ($("view-home").hidden === false) { renderFilterCounts(); renderList(); } } });
   $("tips-topic").addEventListener("change", e => { tipUi.topic = e.target.value; renderTips(); });
   $("tips-q").addEventListener("input", e => { tipUi.q = e.target.value.trim(); renderTips(); });
@@ -1804,7 +1817,7 @@ async function start() {
   });
   addEventListener("hashchange", route);
   // 열어 둔 채 날이 바뀌면 "오래된 내용" 표시와 오늘의 팁을 다시 그린다
-  const newDay = () => { if (tipDoc && tipDay !== todayKst()) { renderTipToday(); if (curView === "tips") renderTips(); } perkTick(); };
+  const newDay = () => { if (tipDoc && tipDay !== todayKst()) { renderTipToday(); if (curView === "tips") renderTips(); } if ($("hello").dataset.season !== seasonOf(todayKst())) renderHello(); perkTick(); };
   document.addEventListener("visibilitychange", () => { if (!document.hidden) newDay(); });
   setInterval(newDay, 60e3);
   addEventListener("claude:export", e => e.detail.setRows("#cards", courses.map(c => {
