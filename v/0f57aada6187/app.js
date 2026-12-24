@@ -1036,11 +1036,44 @@ const okUrl = u => /^https?:\/\//.test(u || "");
 const outLink = (url, text, cls) => h("a", {class: cls, href: url, target: "_blank", rel: "noopener noreferrer"}, text, h("span", {"aria-hidden": "true"}, " ↗"), h("span", {class: "sr"}, " (새 창)"));
 const newsRows = () => (news || []).filter(n => okUrl(n.url));
 const newsMeta = n => [n.source, n.date ? md(n.date) : null].filter(Boolean).join(" · ");
+// 자료 사진: 모두 실제로 찍은 CC0 사진(StockSnap). 이름: [설명, 촬영자, StockSnap 번호]. 파일은 img/<이름>.jpg, 작은 것은 -s
+const PHOTO = {
+  books: ["펼친 책과 노트", "Aaron Burden", "books-reading-CN63QSUO8C"], chip: ["반도체 칩의 접점", "Tim Sullivan", "cpu-processor-9YQOWPBCGM"],
+  circuit: ["회로 기판", "Lenharth Systems", "computer-circuit-G2DF3R79ZS"], code: ["코드가 떠 있는 화면", "Sai Kiran Anagani", "coding-programming-CWYK8CLC61"],
+  desk: ["안경과 커피가 놓인 책상", "Lia Leslie", "macbook-laptop-DWLWL9USBG"], hanok: ["한옥 처마", "Brady Bellini", "architecture-castle-6JRVFBPQG5"],
+  laptop: ["코드를 띄운 노트북과 커피잔", "Negative Space", "macbook-computer-6UHHE19YG7"], medical: ["청진기와 노트북", "Negative Space", "stethoscope-medical-9M1HWW2JFV"],
+  meeting: ["여럿이 일하는 회의 책상", "Startup Stock Photos", "team-meeting-69TMH4ITIE"], mic: ["녹음용 마이크", "Maciej Korsan", "microphone-audio-IQVHQYS3GL"],
+  phone: ["휴대폰을 쥔 손", "Adrianna Calvo", "iphone-smartphone-ODN23L0AC9"], river: ["강변의 저녁 불빛", "Ethan Brooke", "purple-sunset-MOVTC3MCBL"],
+  seoul: ["해 질 녘 서울", "Ethan Brooke", "aerial-seoul-BEWFBV0QXM"], stage: ["무대 위 마이크", "Freestocks.org", "microphone-music-8KQC04JDT0"]
+};
+// 제목에 맞는 첫 줄을 쓰고, 없으면 종류로 고른다. 바로 앞 소식 네 건과 같은 사진은 되도록 피한다.
+const PHOTO_RULES = [
+  [/전화|카카오톡|휴대폰|스마트폰|모바일/, ["phone"]], [/음성|목소리|통화|대화하는|Live/, ["mic", "phone"]],
+  [/의료|병원|신약|생물|건강|바이오/, ["medical", "books"]], [/논문|연구|과학|수학/, ["books", "medical"]], [/교육|학교|학생|교사|대학|강의/, ["books", "meeting", "desk"]],
+  [/반도체|칩|GPU|데이터센터|데이터 센터|인프라/, ["chip", "circuit"]], [/행사|콘퍼런스|컨퍼런스|포럼|박람회|대회/, ["stage", "meeting"]],
+  [/코드|코딩|개발자|Code|Codex/, ["code", "laptop"]]
+];
+const PHOTO_KIND = {model: ["circuit", "chip", "code", "laptop"], tool: ["laptop", "desk", "code", "phone"], policy: ["seoul", "hanok", "river", "meeting"], industry: ["meeting", "desk", "river", "seoul"], other: ["desk", "laptop", "books"]};
+let photoOf = new Map(), photoFor = null;
+function photoName(n) {
+  if (photoFor !== news) {
+    photoFor = news; photoOf = new Map();
+    const used = [];
+    for (const x of [...newsRows()].sort((a, b) => cmp(a.date || "", b.date || "") || cmp(a.id, b.id))) {
+      const rule = PHOTO_RULES.find(([re]) => re.test(x.title)), kind = PHOTO_KIND[x.kind] || PHOTO_KIND.other, want = rule ? [...rule[1], ...kind] : kind;
+      const name = want.find(p => !used.slice(-4).includes(p)) || want[0];
+      used.push(name); photoOf.set(x.id, name);
+    }
+  }
+  return photoOf.get(n.id) || "desk";
+}
+const photo = (n, big) => { const p = photoName(n);
+  return h("img", {src: `${DATA}img/${p}${big ? "" : "-s"}.jpg`, alt: "", width: big ? 960 : 360, height: big ? 600 : 240, loading: big ? null : "lazy", decoding: "async"}); };
 const newsTitle = n => n.article ? h("a", {href: "#n-" + n.id}, n.title) : outLink(n.url, n.title);
 function renderNews() {
   const items = newsRows().slice(0, 6);
-  $("news-rail").replaceChildren(...(items.length ? items.map(n => h("li", {}, newsTitle(n),
-    h("small", {}, newsMeta(n), n.article ? " · " : null, n.article ? outLink(n.url, "원문") : null)))
+  $("news-rail").replaceChildren(...(items.length ? items.map(n => h("li", {}, photo(n), h("div", {}, newsTitle(n),
+    h("small", {}, newsMeta(n), n.article ? " · " : null, n.article ? outLink(n.url, "원문") : null))))
     : [h("li", {}, h("small", {}, news ? "다음 갱신부터 AI 소식이 이곳에 올라옵니다." : "소식을 불러오지 못했습니다. 잠시 뒤 다시 열어 주세요."))]));
 }
 function pickChips(box, rows) {   // [{on, label, hash}] 단추를 다시 그리되 누른 단추의 초점을 지킨다
@@ -1052,10 +1085,9 @@ function renderNewsList(kind) {
   const all = newsRows(), rows = all.filter(n => kind === "all" || n.kind === kind);
   pickChips($("news-kinds"), [["all", "전체"], ...Object.entries(NEWS_KIND)].filter(([k]) => k === "all" || all.some(n => n.kind === k))
     .map(([k, label]) => ({on: k === kind, label: `${label} ${k === "all" ? all.length : all.filter(n => n.kind === k).length}`, hash: k === "all" ? "#news" : "#news-" + k})));
-  $("news-list").replaceChildren(...(rows.length ? rows.map(n => h("li", {class: "news-item"},
-    h("div", {class: "tip-tags"}, h("span", {class: "topic"}, NEWS_KIND[n.kind] || NEWS_KIND.other), h("span", {class: "org"}, newsMeta(n))),
+  $("news-list").replaceChildren(...(rows.length ? rows.map((n, i) => h("li", {class: "news-item" + (i ? "" : " first")}, photo(n, !i), h("div", {}, h("div", {class: "tip-tags"}, h("span", {class: "topic"}, NEWS_KIND[n.kind] || NEWS_KIND.other), h("span", {class: "org"}, newsMeta(n))),
     h("h3", {}, newsTitle(n)), n.article ? h("p", {}, n.article.lead) : null,
-    h("p", {class: "org"}, outLink(n.url, "원문")))) : [emptyItem(news ? "아직 올라온 소식이 없습니다." : "소식을 불러오지 못했습니다. 잠시 뒤 다시 열어 주세요.")]));
+    h("p", {class: "org"}, outLink(n.url, "원문"))))) : [emptyItem(news ? "아직 올라온 소식이 없습니다." : "소식을 불러오지 못했습니다. 잠시 뒤 다시 열어 주세요.")]));
 }
 function renderArticle(id) {
   const view = $("view-article"), n = newsRows().find(x => x.id === id), a = n && n.article, back = h("a", {class: "back", href: lastNewsHash}, lastNewsHash === "#" ? "← 첫 화면" : "← 소식 목록");
@@ -1066,10 +1098,13 @@ function renderArticle(id) {
     return;
   }
   const report = reportUrl("[소식 오류 신고] " + n.title.slice(0, 60), [`글: ${n.title}`, `원문: ${n.url}`, "잘못된 부분:", "맞는 내용과 근거:", "", "※ 누구나 볼 수 있는 게시판입니다. 개인정보는 적지 마세요."].join("\n"));
+  const pic = PHOTO[photoName(n)];
   const others = newsRows().filter(x => x.article && x !== n).slice(0, 3);
   fill(view, back, h("article", {class: "article"},
     h("div", {class: "tip-tags"}, h("span", {class: "topic"}, NEWS_KIND[n.kind] || NEWS_KIND.other), h("span", {class: "org"}, [n.source, n.date ? perkTime(n.date) : null].filter(Boolean).join(" · "))),
-    h("h2", {tabindex: "-1"}, n.title), h("p", {class: "lead"}, a.lead),
+    h("h2", {tabindex: "-1"}, n.title),
+    h("figure", {class: "news-photo"}, photo(n, true), h("figcaption", {}, `자료 사진: ${pic[0]}. 촬영 ${pic[1]}, `, outLink("https://stocksnap.io/photo/" + pic[2], "StockSnap(CC0)"))),
+    h("p", {class: "lead"}, a.lead),
     h("p", {class: "ai-note"}, `AI가 원문을 읽고 정리한 글입니다. ${a.written_at ? fmtStamp(a.written_at) + "에 정리했으며, " : ""}이후 원문이 바뀌었을 수 있습니다. `, outLink(n.url, "원문 보기")),
     h("div", {class: "key"}, h("h3", {}, "핵심만 보기"), h("ul", {}, ...a.points.map(p => h("li", {}, p)))),
     ...a.sections.flatMap(s => [h("h3", {}, s.h), ...s.p.map(p => h("p", {}, p))]),
@@ -1077,7 +1112,7 @@ function renderArticle(id) {
     a.terms ? h("dl", {class: "terms"}, ...a.terms.map(([w, m]) => h("div", {}, h("dt", {}, w), h("dd", {}, m)))) : null,
     h("p", {class: "go-row"}, outLink(n.url, "원문 보기", "go-out"), h("span", {class: "org"}, n.source)),
     report ? h("p", {class: "org"}, h("a", {href: report, target: "_blank", rel: "noopener noreferrer"}, "틀린 내용 알리기")) : null),
-    others.length ? h("section", {class: "more-news"}, h("h3", {}, "다른 소식"), h("ul", {class: "news"}, ...others.map(x => h("li", {}, newsTitle(x), h("small", {}, newsMeta(x)))))) : null);
+    others.length ? h("section", {class: "more-news"}, h("h3", {}, "다른 소식"), h("ul", {class: "news"}, ...others.map(x => h("li", {}, photo(x), h("div", {}, newsTitle(x), h("small", {}, newsMeta(x))))))) : null);
 }
 function routeNews(hash) {
   const one = /^#n-(n[0-9a-f]{10})$/.exec(hash);
@@ -1724,7 +1759,7 @@ const homeName = () => !home ? "" : home === "all" ? "전체 지역" : REGION[ho
 // 맨 위 지역 단추: 모든 화면에 보인다. 정했으면 채운 색, 아직이면 점선. 누르면 첫 화면의 고르는 칸을 연다.
 function renderMyRegion() {
   const b = $("my-region");
-  b.hidden = $("home-region").hidden;
+  b.hidden = !home && regionCounts().filter(([r]) => r !== "online").length < 2;
   b.className = "my-region" + (home ? "" : " unset");
   b.setAttribute("aria-label", home ? `내 지역 ${homeName()}, 바꾸기` : "내 지역 고르기, 아직 정하지 않음");
   b.replaceChildren(pin(), h("span", {}, homeName() || "지역 선택"));
@@ -1755,6 +1790,7 @@ function renderHomeRegion() {
 }
 
 function renderMeta() {
+  renderMyRegion();   // 첫 화면이 아닌 주소로 바로 들어와도 보이게
   const late = Date.now() > Date.parse(meta.delayed_after);
   const banner = $("banner");
   const partial = (meta.partial_sources || []).filter(s => !s.startsWith("(")).length, unfinished = (meta.partial_sources || []).length > partial;
