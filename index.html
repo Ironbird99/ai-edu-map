@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>AI 배움지도</title>
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'self'">
-<meta name="aiedu-base" content="v/4cf9631f3720/">
+<meta name="aiedu-base" content="v/0aca5e49e521/">
 <meta name="description" content="서울·부산·대구·인천·울산·경남을 비롯한 전국 AI 교육·특강·세미나 공고를 신청 기간·근거 문장과 함께">
 <link rel="canonical" href="https://ironbird99.github.io/ai-edu-map/">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
@@ -21,13 +21,14 @@
 
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+KR:wght@400;500;700&display=swap">
-<link rel="stylesheet" href="v/4cf9631f3720/site.css">
+<link rel="stylesheet" href="v/0aca5e49e521/site.css">
 </head>
 <body>
 <a class="skip" id="skip" href="#">본문 바로가기</a>
 <header class="top">
   <div class="wrap top-row">
     <a class="logo" href="#"><span class="logo-mark" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 2a7 7 0 0 0-7 7c0 5 7 13 7 13s7-8 7-13a7 7 0 0 0-7-7zm0 9.5A2.5 2.5 0 1 1 12 6.5a2.5 2.5 0 0 1 0 5z"/></svg></span>AI 배움지도</a>
+    <a class="top-saved" href="#saved" data-nav="saved"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1-1.1a5.5 5.5 0 0 0-7.8 7.8L12 21l8.8-8.6a5.5 5.5 0 0 0 0-7.8z"/></svg>찜</a>
     <form class="search" id="search" role="search">
       <label for="q" class="sr">공고 검색</label>
       <input id="q" type="search" placeholder="생성형 AI, 영상편집, 서면…" autocomplete="off">
@@ -38,6 +39,8 @@
       <a href="#calendar" data-nav="calendar">달력</a>
       <a href="#map" data-nav="map">지도</a>
       <a href="#tips" data-nav="tips">AI 활용 팁</a>
+      <a href="#perks" data-nav="perks">AI 혜택·행사</a>
+      <a href="#news" data-nav="news">AI 소식</a>
       <a href="#saved" data-nav="saved">찜</a>
     </nav>
   </div>
@@ -91,7 +94,13 @@
         </section>
         <section class="panel">
           <h2>AI 소식</h2>
-          <ul class="news" id="news"></ul>
+          <ul class="news" id="news-rail"></ul>
+          <p class="rail-more"><a href="#news">소식 모두 보기</a></p>
+        </section>
+        <section class="panel" id="perk-rail" hidden>
+          <h2>곧 끝나는 AI 혜택</h2>
+          <ul class="news" id="perk-rail-list"></ul>
+          <p class="rail-more"><a href="#perks">혜택·행사 모두 보기</a></p>
         </section>
         <section class="panel tip-today" id="tip-today" hidden>
           <h2>오늘의 AI 팁</h2>
@@ -118,7 +127,7 @@
       <button type="button" class="ghost icon" id="cal-prev" aria-label="이전 달">‹</button>
       <h2 id="cal-title"></h2>
       <button type="button" class="ghost icon" id="cal-next" aria-label="다음 달">›</button>
-      <span class="legend"><i class="dot end"></i>신청 마감 <i class="dot start"></i>교육 시작</span>
+      <span class="legend"><i class="dot end"></i>신청 마감 <i class="dot start"></i>교육 시작 <i class="dot perk"></i>AI 혜택·행사</span>
     </div>
     <p class="sub" id="cal-scope"></p>
     <div class="cal-grid" id="cal-grid"></div>
@@ -154,6 +163,25 @@
 
   <section id="view-tip" class="view wrap" hidden aria-label="팁 따라 하기"></section>
 
+  <section id="view-perks" class="view wrap" hidden aria-labelledby="perks-title">
+    <h2 id="perks-title">AI 혜택·행사</h2>
+    <p class="sub">AI 회사와 통신사가 직접 알린 할인·무료 혜택과 강의·행사를 공식 페이지에서 확인해 모았습니다. 시각은 모두 한국 시각입니다. 광고비나 추천 수수료를 받지 않습니다.</p>
+    <div class="chips" id="perks-types" role="group" aria-label="종류 고르기"></div>
+    <div class="choices" id="perks-states" role="group" aria-label="진행 상태 고르기"></div>
+    <div id="perks-list"></div>
+    <p class="org">가격과 조건은 예고 없이 바뀔 수 있습니다. 결제하기 전에 공식 페이지에서 자동 결제 조건을 확인하세요. <a href="#news">AI 소식 보기</a></p>
+  </section>
+
+  <section id="view-news" class="view wrap" hidden aria-labelledby="news-title">
+    <h2 id="news-title">AI 소식</h2>
+    <p class="sub">AI 회사와 정부의 공식 발표를 AI가 읽고 쉬운 말로 정리했습니다. 제목을 누르면 정리한 글이, ‘원문’을 누르면 발표 페이지가 열립니다.</p>
+    <div class="chips" id="news-kinds" role="group" aria-label="종류 고르기"></div>
+    <ul class="news-list" id="news-list"></ul>
+    <p class="org"><a href="#perks">AI 혜택·행사 보기</a></p>
+  </section>
+
+  <section id="view-article" class="view wrap" hidden aria-label="소식 읽기"></section>
+
   <section id="view-saved" class="view wrap" hidden aria-labelledby="saved-title">
     <h2 id="saved-title">찜한 과정</h2>
     <div class="saved-note">
@@ -175,10 +203,10 @@
   <a href="#calendar" data-nav="calendar"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>달력</a>
   <a href="#map" data-nav="map"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s-7-6.2-7-11.5A7 7 0 0 1 19 9.5C19 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/></svg>지도</a>
   <a href="#tips" data-nav="tips"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.2 1 2.1h5c0-.9.4-1.6 1-2.1A6 6 0 0 0 12 3z"/></svg>AI 팁</a>
-  <a href="#saved" data-nav="saved"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1-1.1a5.5 5.5 0 0 0-7.8 7.8L12 21l8.8-8.6a5.5 5.5 0 0 0 0-7.8z"/></svg>찜</a>
+  <a href="#perks" data-nav="perks"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11h16v10H4zM3 7h18v4H3zM12 7v14M12 7c-2-4-7-4-6-1 .4 1 3 1 6 1zm0 0c2-4 7-4 6-1-.4 1-3 1-6 1z"/></svg>혜택</a>
 </nav>
 
 <noscript><p class="wrap">이 페이지는 JavaScript 가 켜져 있어야 공고를 보여 줍니다.</p></noscript>
-<script src="v/4cf9631f3720/app.js"></script>
+<script src="v/0aca5e49e521/app.js"></script>
 </body>
 </html>
