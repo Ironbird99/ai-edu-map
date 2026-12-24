@@ -364,10 +364,35 @@ const QUICK = [
   ["취업 준비해요", "구직자 대상", "user", r => `#f-${r}-jobseeker-active`, c => (c.audience_tags || []).includes(AUD_CODE.jobseeker)],
   ["누구나 환영해요", "시민 대상", "chat", r => `#f-${r}-citizen-active`, c => (c.audience_tags || []).includes(AUD_CODE.citizen)]
 ];
+// 계절 꾸밈: 한국 날짜로 고른다. 기념일이 계절보다 먼저다. 색과 마스코트 차림은 CSS([data-season]), 떠다니는 조각은 여기서 만든다.
+const SEASON_HELLO = {xmas: "메리 크리스마스! ", newyear: "새해 복 많이 받으세요! "};
+const SEASON_BIT = {
+  spring: "M12 22C5 17 4 9 8 3l4 3 4-3c4 6 3 14-4 19z", summer: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z", autumn: "M3 3c11-1 18 6 17 17C9 21 2 14 3 3z",
+  winter: "M12 2v20M3.300 7l17.400 10M20.700 7L3.300 17M9 3.500l3 3 3-3M9 20.500l3-3 3 3", newyear: "M12 2l2.600 7.400L22 12l-7.400 2.600L12 22l-2.600-7.400L2 12l7.400-2.600z"
+};
+SEASON_BIT.xmas = SEASON_BIT.winter;
+function seasonOf(day) {
+  const d = day.slice(5), m = Number(d.slice(0, 2));
+  if (d >= "12-15" && d <= "12-25") return "xmas";
+  if (d >= "12-31" || d <= "01-03") return "newyear";
+  return m >= 3 && m <= 5 ? "spring" : m >= 6 && m <= 8 ? "summer" : m >= 9 && m <= 11 ? "autumn" : "winter";
+}
+function renderSeason(name = seasonOf(todayKst())) {
+  const box = $("hello");
+  if (box.dataset.season === name) return;
+  box.dataset.season = name;
+  const bits = [...Array(14)].map((_, i) => {
+    const size = [14, 22, 17, 26, 12, 20][i % 6] + "px", s = svgEl("svg", {viewBox: "0 0 24 24"}, svgEl("path", {d: SEASON_BIT[name]}));
+    const left = (i * 37 + 4) % 100;   // 글이 있는 왼쪽은 흐리게 둔다
+    return h("span", {style: {opacity: left < 55 ? .28 : .8, left: left + "%", top: (i * 53 + 8) % 92 + "%", width: size, height: size, animationDuration: 7 + i * 5 % 8 + "s", animationDelay: -(i * 1.7) + "s"}}, s);
+  });
+  $("sky").replaceChildren(...bits, ...(name === "xmas" ? [h("div", {class: "lights"}, ...[...Array(18)].map(() => h("i", {})))] : []));
+}
 function renderHello() {
+  renderSeason();
   const rows = homeRows().filter(([, st]) => ACTIVE(st)), open = rows.filter(([, st]) => st.status === "open").length, r = defRegion();
   $("hello-title").textContent = (r !== "all" ? REGION[r] + "에서 " : "") + "어떤 AI 교육을 찾으세요?";
-  $("hello-sub").textContent = open ? `지금 신청할 수 있는 공고가 ${open}개 있어요. 아래에서 골라 보세요.` : "지금 접수 중인 공고는 없어요. 곧 열릴 공고를 아래에서 볼 수 있어요.";
+  $("hello-sub").textContent = (SEASON_HELLO[$("hello").dataset.season] || "") + (open ? `지금 신청할 수 있는 공고가 ${open}개 있어요. 아래에서 골라 보세요.` : "지금 접수 중인 공고는 없어요. 곧 열릴 공고를 아래에서 볼 수 있어요.");
   $("quick").replaceChildren(...QUICK.map(([name, sub, ic, to, test]) => {
     const n = rows.filter(([c, st]) => test(c, st)).length, target = to(r), on = !ui.q && location.hash === target;
     return n || on ? h("button", {type: "button", "aria-pressed": String(on), onclick: () => {
@@ -398,7 +423,7 @@ function renderList() {
   const rows = sortRows(allRows().filter(([c, st]) => matches(c, st)));
   const key = filterHash() + "|" + ui.q;
   pagedCards($("cards"), rows, key, c => card(c), "이 조건에 맞는 공고가 없어요. 조건을 하나 빼거나 다른 지역을 골라 보세요.");
-  const kids = [h("span", {}, `공고 ${rows.length}개를 찾았어요`, h("i", {}, ` · 전체 ${courses.length}개`))];
+  const kids = [h("span", {}, `${REGION[$("f-region").value] ? REGION[$("f-region").value] + " " : ""}공고 ${rows.length}개를 찾았어요`, h("i", {}, ` · 전체 ${courses.length}개`))];
   if (ui.area) kids.push(h("button", {type: "button", onclick: () => { ui.area = null; navList(); }}, `동네: ${areaLabel(ui.area)} ✕`));
   if (ui.q) kids.push(h("button", {type: "button", onclick: () => { ui.q = ""; $("q").value = ""; route(); }}, `검색: ${ui.q} ✕`));
   $("count").replaceChildren(...kids);
@@ -790,7 +815,7 @@ function renderCalendar() {
     ui.calDay = t.slice(0, 7) === ui.calMonth ? t : inMonth[0] || first;
   }
   $("cal-title").textContent = `${y}년 ${m}월`;
-  $("cal-scope").textContent = defRegion() !== "all" ? `내 지역(${REGION[home]}) 공고만 보입니다. 첫 화면 위 '바꾸기'로 지역을 바꿀 수 있습니다.` : "";
+  $("cal-scope").textContent = defRegion() !== "all" ? `내 지역(${REGION[home]}) 공고만 보입니다. 맨 위 '${REGION[home]}' 단추로 지역을 바꿀 수 있습니다.` : "";
   const cells = DAY.map((d, i) => h("div", {class: "cal-wd" + (i === 0 ? " sun" : i === 6 ? " sat" : ""), "aria-hidden": "true"}, d));
   const total = Math.ceil((startPad + daysIn) / 7) * 7;
   for (let i = 0; i < total; i++) {
@@ -1011,11 +1036,44 @@ const okUrl = u => /^https?:\/\//.test(u || "");
 const outLink = (url, text, cls) => h("a", {class: cls, href: url, target: "_blank", rel: "noopener noreferrer"}, text, h("span", {"aria-hidden": "true"}, " ↗"), h("span", {class: "sr"}, " (새 창)"));
 const newsRows = () => (news || []).filter(n => okUrl(n.url));
 const newsMeta = n => [n.source, n.date ? md(n.date) : null].filter(Boolean).join(" · ");
+// 자료 사진: 모두 실제로 찍은 CC0 사진(StockSnap). 이름: [설명, 촬영자, StockSnap 번호]. 파일은 img/<이름>.jpg, 작은 것은 -s
+const PHOTO = {
+  books: ["펼친 책과 노트", "Aaron Burden", "books-reading-CN63QSUO8C"], chip: ["반도체 칩의 접점", "Tim Sullivan", "cpu-processor-9YQOWPBCGM"],
+  circuit: ["회로 기판", "Lenharth Systems", "computer-circuit-G2DF3R79ZS"], code: ["코드가 떠 있는 화면", "Sai Kiran Anagani", "coding-programming-CWYK8CLC61"],
+  desk: ["안경과 커피가 놓인 책상", "Lia Leslie", "macbook-laptop-DWLWL9USBG"], hanok: ["한옥 처마", "Brady Bellini", "architecture-castle-6JRVFBPQG5"],
+  laptop: ["코드를 띄운 노트북과 커피잔", "Negative Space", "macbook-computer-6UHHE19YG7"], medical: ["청진기와 노트북", "Negative Space", "stethoscope-medical-9M1HWW2JFV"],
+  meeting: ["여럿이 일하는 회의 책상", "Startup Stock Photos", "team-meeting-69TMH4ITIE"], mic: ["녹음용 마이크", "Maciej Korsan", "microphone-audio-IQVHQYS3GL"],
+  phone: ["휴대폰을 쥔 손", "Adrianna Calvo", "iphone-smartphone-ODN23L0AC9"], river: ["강변의 저녁 불빛", "Ethan Brooke", "purple-sunset-MOVTC3MCBL"],
+  seoul: ["해 질 녘 서울", "Ethan Brooke", "aerial-seoul-BEWFBV0QXM"], stage: ["무대 위 마이크", "Freestocks.org", "microphone-music-8KQC04JDT0"]
+};
+// 제목에 맞는 첫 줄을 쓰고, 없으면 종류로 고른다. 바로 앞 소식 네 건과 같은 사진은 되도록 피한다.
+const PHOTO_RULES = [
+  [/전화|카카오톡|휴대폰|스마트폰|모바일/, ["phone"]], [/음성|목소리|통화|대화하는|Live/, ["mic", "phone"]],
+  [/의료|병원|신약|생물|건강|바이오/, ["medical", "books"]], [/논문|연구|과학|수학/, ["books", "medical"]], [/교육|학교|학생|교사|대학|강의/, ["books", "meeting", "desk"]],
+  [/반도체|칩|GPU|데이터센터|데이터 센터|인프라/, ["chip", "circuit"]], [/행사|콘퍼런스|컨퍼런스|포럼|박람회|대회/, ["stage", "meeting"]],
+  [/코드|코딩|개발자|Code|Codex/, ["code", "laptop"]]
+];
+const PHOTO_KIND = {model: ["circuit", "chip", "code", "laptop"], tool: ["laptop", "desk", "code", "phone"], policy: ["seoul", "hanok", "river", "meeting"], industry: ["meeting", "desk", "river", "seoul"], other: ["desk", "laptop", "books"]};
+let photoOf = new Map(), photoFor = null;
+function photoName(n) {
+  if (photoFor !== news) {
+    photoFor = news; photoOf = new Map();
+    const used = [];
+    for (const x of [...newsRows()].sort((a, b) => cmp(a.date || "", b.date || "") || cmp(a.id, b.id))) {
+      const rule = PHOTO_RULES.find(([re]) => re.test(x.title)), kind = PHOTO_KIND[x.kind] || PHOTO_KIND.other, want = rule ? [...rule[1], ...kind] : kind;
+      const name = want.find(p => !used.slice(-4).includes(p)) || want[0];
+      used.push(name); photoOf.set(x.id, name);
+    }
+  }
+  return photoOf.get(n.id) || "desk";
+}
+const photo = (n, big) => { const p = photoName(n);
+  return h("img", {src: `${DATA}img/${p}${big ? "" : "-s"}.jpg`, alt: "", width: big ? 960 : 360, height: big ? 600 : 240, loading: big ? null : "lazy", decoding: "async"}); };
 const newsTitle = n => n.article ? h("a", {href: "#n-" + n.id}, n.title) : outLink(n.url, n.title);
 function renderNews() {
   const items = newsRows().slice(0, 6);
-  $("news-rail").replaceChildren(...(items.length ? items.map(n => h("li", {}, newsTitle(n),
-    h("small", {}, newsMeta(n), n.article ? " · " : null, n.article ? outLink(n.url, "원문") : null)))
+  $("news-rail").replaceChildren(...(items.length ? items.map(n => h("li", {}, photo(n), h("div", {}, newsTitle(n),
+    h("small", {}, newsMeta(n), n.article ? " · " : null, n.article ? outLink(n.url, "원문") : null))))
     : [h("li", {}, h("small", {}, news ? "다음 갱신부터 AI 소식이 이곳에 올라옵니다." : "소식을 불러오지 못했습니다. 잠시 뒤 다시 열어 주세요."))]));
 }
 function pickChips(box, rows) {   // [{on, label, hash}] 단추를 다시 그리되 누른 단추의 초점을 지킨다
@@ -1027,10 +1085,9 @@ function renderNewsList(kind) {
   const all = newsRows(), rows = all.filter(n => kind === "all" || n.kind === kind);
   pickChips($("news-kinds"), [["all", "전체"], ...Object.entries(NEWS_KIND)].filter(([k]) => k === "all" || all.some(n => n.kind === k))
     .map(([k, label]) => ({on: k === kind, label: `${label} ${k === "all" ? all.length : all.filter(n => n.kind === k).length}`, hash: k === "all" ? "#news" : "#news-" + k})));
-  $("news-list").replaceChildren(...(rows.length ? rows.map(n => h("li", {class: "news-item"},
-    h("div", {class: "tip-tags"}, h("span", {class: "topic"}, NEWS_KIND[n.kind] || NEWS_KIND.other), h("span", {class: "org"}, newsMeta(n))),
+  $("news-list").replaceChildren(...(rows.length ? rows.map((n, i) => h("li", {class: "news-item" + (i ? "" : " first")}, photo(n, !i), h("div", {}, h("div", {class: "tip-tags"}, h("span", {class: "topic"}, NEWS_KIND[n.kind] || NEWS_KIND.other), h("span", {class: "org"}, newsMeta(n))),
     h("h3", {}, newsTitle(n)), n.article ? h("p", {}, n.article.lead) : null,
-    h("p", {class: "org"}, outLink(n.url, "원문")))) : [emptyItem(news ? "아직 올라온 소식이 없습니다." : "소식을 불러오지 못했습니다. 잠시 뒤 다시 열어 주세요.")]));
+    h("p", {class: "org"}, outLink(n.url, "원문"))))) : [emptyItem(news ? "아직 올라온 소식이 없습니다." : "소식을 불러오지 못했습니다. 잠시 뒤 다시 열어 주세요.")]));
 }
 function renderArticle(id) {
   const view = $("view-article"), n = newsRows().find(x => x.id === id), a = n && n.article, back = h("a", {class: "back", href: lastNewsHash}, lastNewsHash === "#" ? "← 첫 화면" : "← 소식 목록");
@@ -1041,10 +1098,13 @@ function renderArticle(id) {
     return;
   }
   const report = reportUrl("[소식 오류 신고] " + n.title.slice(0, 60), [`글: ${n.title}`, `원문: ${n.url}`, "잘못된 부분:", "맞는 내용과 근거:", "", "※ 누구나 볼 수 있는 게시판입니다. 개인정보는 적지 마세요."].join("\n"));
+  const pic = PHOTO[photoName(n)];
   const others = newsRows().filter(x => x.article && x !== n).slice(0, 3);
   fill(view, back, h("article", {class: "article"},
     h("div", {class: "tip-tags"}, h("span", {class: "topic"}, NEWS_KIND[n.kind] || NEWS_KIND.other), h("span", {class: "org"}, [n.source, n.date ? perkTime(n.date) : null].filter(Boolean).join(" · "))),
-    h("h2", {tabindex: "-1"}, n.title), h("p", {class: "lead"}, a.lead),
+    h("h2", {tabindex: "-1"}, n.title),
+    h("figure", {class: "news-photo"}, photo(n, true), h("figcaption", {}, `자료 사진: ${pic[0]}. 촬영 ${pic[1]}, `, outLink("https://stocksnap.io/photo/" + pic[2], "StockSnap(CC0)"))),
+    h("p", {class: "lead"}, a.lead),
     h("p", {class: "ai-note"}, `AI가 원문을 읽고 정리한 글입니다. ${a.written_at ? fmtStamp(a.written_at) + "에 정리했으며, " : ""}이후 원문이 바뀌었을 수 있습니다. `, outLink(n.url, "원문 보기")),
     h("div", {class: "key"}, h("h3", {}, "핵심만 보기"), h("ul", {}, ...a.points.map(p => h("li", {}, p)))),
     ...a.sections.flatMap(s => [h("h3", {}, s.h), ...s.p.map(p => h("p", {}, p))]),
@@ -1052,7 +1112,7 @@ function renderArticle(id) {
     a.terms ? h("dl", {class: "terms"}, ...a.terms.map(([w, m]) => h("div", {}, h("dt", {}, w), h("dd", {}, m)))) : null,
     h("p", {class: "go-row"}, outLink(n.url, "원문 보기", "go-out"), h("span", {class: "org"}, n.source)),
     report ? h("p", {class: "org"}, h("a", {href: report, target: "_blank", rel: "noopener noreferrer"}, "틀린 내용 알리기")) : null),
-    others.length ? h("section", {class: "more-news"}, h("h3", {}, "다른 소식"), h("ul", {class: "news"}, ...others.map(x => h("li", {}, newsTitle(x), h("small", {}, newsMeta(x)))))) : null);
+    others.length ? h("section", {class: "more-news"}, h("h3", {}, "다른 소식"), h("ul", {class: "news"}, ...others.map(x => h("li", {}, photo(x), h("div", {}, newsTitle(x), h("small", {}, newsMeta(x))))))) : null);
 }
 function routeNews(hash) {
   const one = /^#n-(n[0-9a-f]{10})$/.exec(hash);
@@ -1690,27 +1750,47 @@ function setHome(v) {
   try { localStorage.setItem(HOME_KEY, v); } catch { /* 저장이 막힌 환경: 이번 방문 동안만 */ }
   renderWeek();
   if ((location.hash || "#") === "#") route(); else location.hash = "#";
+  toast(v === "all" ? "모든 지역의 공고를 보여 드려요." : `내 지역을 ${REGION[v]}${ro(REGION[v])} 정했어요. 다음에 와도 ${REGION[v]} 공고부터 보여 드려요.`);
+  $("my-region").focus({preventScroll: true});
+}
+const pin = () => svgEl("svg", {viewBox: "0 0 24 24", "aria-hidden": "true"}, svgEl("path", {d: "M12 22s7-6.6 7-12a7 7 0 1 0-14 0c0 5.400 7 12 7 12zM12 12.500a2.500 2.500 0 1 1 0-5 2.500 2.500 0 0 1 0 5z"}));
+const ro = w => { const k = (w.charCodeAt(w.length - 1) - 0xAC00) % 28; return k === 0 || k === 8 ? "로" : "으로"; };   // 받침이 없거나 ㄹ 이면 "로"
+const homeName = () => !home ? "" : home === "all" ? "전체 지역" : REGION[home];
+// 맨 위 지역 단추: 모든 화면에 보인다. 정했으면 채운 색, 아직이면 점선. 누르면 첫 화면의 고르는 칸을 연다.
+function renderMyRegion() {
+  const b = $("my-region");
+  b.hidden = !home && regionCounts().filter(([r]) => r !== "online").length < 2;
+  b.className = "my-region" + (home ? "" : " unset");
+  b.setAttribute("aria-label", home ? `내 지역 ${homeName()}, 바꾸기` : "내 지역 고르기, 아직 정하지 않음");
+  b.replaceChildren(pin(), h("span", {}, homeName() || "지역 선택"));
+}
+function openRegionPicker() {
+  ui.homeOpen = true;
+  const focus = () => { window.scrollTo(0, 0); const b = document.querySelector("#home-region [aria-pressed=true]") || document.querySelector("#home-region button"); if (b) b.focus({preventScroll: true}); };
+  if (curView === "home") { renderHomeRegion(); focus(); }
+  else { window.addEventListener("hashchange", () => setTimeout(focus), {once: true}); location.hash = "#"; }
 }
 function renderHomeRegion() {
   const box = $("home-region"), list = regionCounts().filter(([r]) => r !== "online");
   box.hidden = list.length < 2 && !home;   // 지역이 하나뿐이면 물을 필요가 없다
+  renderMyRegion();
   if (box.hidden) return;
   if (!home || ui.homeOpen) {
     const pick = (v, label) => h("button", {type: "button", "aria-pressed": String(home === v), onclick: () => setHome(v)}, label);
     box.classList.add("open");
     box.replaceChildren(...[
-      h("p", {}, home ? "어느 지역으로 바꿀까요?" : "어디에서 배우고 싶으세요? 고르면 그 지역부터 보여 드려요. 로그인은 필요 없어요."),
+      h("p", {}, ...(home ? [`지금 내 지역은 ${homeName()}이에요. 어느 지역으로 바꿀까요?`] : [h("b", {class: "todo"}, "아직 지역을 정하지 않았어요"), " 고르면 그 지역 공고부터 보여 드려요. 로그인은 필요 없어요."])),
       h("div", {class: "choices", role: "group", "aria-label": "내 지역"},
         ...list.map(([r, n]) => pick(r, `${REGION[r]} ${n}`)), pick("all", "전체 지역")),
       home ? h("button", {type: "button", class: "ghost", onclick: () => { ui.homeOpen = false; renderHomeRegion(); }}, "닫기") : null].filter(Boolean));
     return;
   }
   box.classList.remove("open");
-  box.replaceChildren(h("span", {}, "내 지역 "), h("b", {}, home === "all" ? "전체 지역" : REGION[home]),
-    h("button", {type: "button", class: "link", onclick: () => { ui.homeOpen = true; renderHomeRegion(); }}, "바꾸기"));
+  box.replaceChildren(h("button", {type: "button", class: "region-now", onclick: openRegionPicker}, pin(), h("span", {}, "내 지역"), h("b", {}, homeName()), h("i", {}, "바꾸기")));
 }
 
 function renderMeta() {
+  renderMyRegion();   // 첫 화면이 아닌 주소로 바로 들어와도 보이게
   const late = Date.now() > Date.parse(meta.delayed_after);
   const banner = $("banner");
   const partial = (meta.partial_sources || []).filter(s => !s.startsWith("(")).length, unfinished = (meta.partial_sources || []).length > partial;
@@ -1729,6 +1809,7 @@ function renderMeta() {
 
 async function start() {
   loadSaved(); loadHome();
+  $("my-region").addEventListener("click", openRegionPicker);
   const get = p => fetch(DATA + p, {cache: "no-store"}).then(r => { if (!r.ok) throw new Error(p + " " + r.status); return r.json(); });
   try {
     let listing, shown = false;   // 소식·혜택은 받지 못해도(null) 공고 화면은 그대로 보인다. 2.5초 넘게 걸리면 먼저 그리고 나중에 채운다
@@ -1792,7 +1873,7 @@ async function start() {
   });
   addEventListener("hashchange", route);
   // 열어 둔 채 날이 바뀌면 "오래된 내용" 표시와 오늘의 팁을 다시 그린다
-  const newDay = () => { if (tipDoc && tipDay !== todayKst()) { renderTipToday(); if (curView === "tips") renderTips(); } perkTick(); };
+  const newDay = () => { if (tipDoc && tipDay !== todayKst()) { renderTipToday(); if (curView === "tips") renderTips(); } if ($("hello").dataset.season !== seasonOf(todayKst())) renderHello(); perkTick(); };
   document.addEventListener("visibilitychange", () => { if (!document.hidden) newDay(); });
   setInterval(newDay, 60e3);
   addEventListener("claude:export", e => e.detail.setRows("#cards", courses.map(c => {
