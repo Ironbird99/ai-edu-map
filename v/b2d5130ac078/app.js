@@ -1246,6 +1246,9 @@ function reportBlock(c) {
       }}, "신고 내용 복사"),
       email ? h("a", {href: "mailto:" + email}, "메일 앱 열기") : null, note));
 }
+// 근거 문장. 문장을 싣지 않는 출처(구청·시청 등)는 원문으로 가는 링크만 둔다
+const quoteOf = e => e.quote ? h("blockquote", {}, "원문: “" + e.quote + "”")
+  : h("p", {class: "org"}, "근거: ", h("a", {href: e.url, target: "_blank", rel: "noopener noreferrer"}, "원문에서 확인"));
 // 비용: 분류 · 조건 · 수당(근거 대조된 것만) · 원문 근거. 미확인이면 옛 설명이 있어도 '원문 확인'을 앞세운다.
 function costBlock(c) {
   const cost = c.cost || {}, k = costOf(c), ver = (c.cost_verification || {});
@@ -1258,14 +1261,14 @@ function costBlock(c) {
     cost.text && k !== "unknown" ? h("p", {class: "org"}, "원문 요약: " + cost.text) : null,
     k === "unknown" ? h("p", {class: "org"}, cost.text ? `원문 표현: ${cost.text} — 수강료를 확정하지 못했습니다. 원문을 확인하세요.` : "원문에서 비용을 확인하지 못했습니다.") : null,
     cost.allowance_text && ver.allowance === "verified" ? h("p", {}, "수당·지원금(수강료와 별개): " + cost.allowance_text) : null,
-    ev.map(e => h("blockquote", {}, "원문: “" + e.quote + "”")));
+    ev.map(quoteOf));
 }
 function dateBlock(c, title, block, kind) {
   const ev = [evidenceFor(c, block && block.start), evidenceFor(c, block && block.end)].filter(Boolean);
   const unique = [...new Map(ev.map(e => [e.id, e])).values()];
   const oneDay = kind === "train" && isEvent(c) && block && block.start && (!block.end || block.end.date === block.start.date);
   return h("div", {class: "block"}, h("h3", {}, title), h("p", {}, oneDay ? trainShort(c) : period(block, kind)),
-    unique.length ? unique.map(e => h("blockquote", {}, "원문: “" + e.quote + "”")) : h("p", {class: "org"}, "근거 문장 없음"));
+    unique.length ? unique.map(quoteOf) : h("p", {class: "org"}, "근거 문장 없음"));
 }
 function revisionGroups(c) {   // 같은 시각에 바뀐 항목을 한 줄로 묶고, 항목 이름은 한국어로
   const groups = new Map();
