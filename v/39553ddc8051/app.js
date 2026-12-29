@@ -1284,8 +1284,21 @@ function calendarLink(c) {
   const d = c.application.end.date, next = addDays(d, 1);
   const q = new URLSearchParams({action: "TEMPLATE", text: `[신청 마감] ${c.title}`,
     dates: `${d.replace(/-/g, "")}/${next.replace(/-/g, "")}`,
-    details: `${c.application.end.time ? "마감 시각 " + c.application.end.time + "\n" : ""}원문: ${c.canonical_url}\n(${meta.site_name}에서 추가)`});
+    details: `${c.application.end.time ? "마감 시각 " + c.application.end.time + "\n" : ""}원문: ${goUrl(c)}\n(${meta.site_name}에서 추가)`});
   return "https://calendar.google.com/calendar/render?" + q.toString();
+}
+// 공개 API 공고(canonical_url 이 공공데이터포털 안내 화면)는 자료에 적힌 기관 주소로 보낸다. 기관 주소를 싣지 못하면 자료 화면만 연다.
+const fromApi = c => /^https:\/\/www\.data\.go\.kr\/data\/\d+\/.*[?&]notice=/.test(c.canonical_url || "");
+const goUrl = c => c.apply_url || c.canonical_url;
+function goText(c, st) {
+  if (!fromApi(c)) return st.status === "check" ? "원문 확인" : ACTIVE(st) ? "원문 보고 신청" : "원문 보기";
+  return c.apply_url ? "기관 누리집에서 확인" : "자료 출처 보기";
+}
+function apiNote(c) {
+  if (!fromApi(c)) return null;
+  return h("div", {class: "block"}, h("h3", {}, "공공데이터에서 가져온 강좌입니다"),
+    c.reference_date ? h("p", {}, `자료 기준일 ${c.reference_date}. 분기마다 갱신되는 자료라 지금 접수하는지는 기관에 확인하세요.`) : null,
+    h("p", {}, c.apply_url ? `신청은 기관 누리집에서 합니다. 찾을 강좌명: ${c.title}` : `신청 주소는 싣지 못했습니다. ${c.organizer} 누리집이나 전화로 확인하세요.`));
 }
 function pageUrl(hash) { return location.href.split("#")[0] + hash; }
 async function shareCourse(c, note) {
@@ -1343,7 +1356,7 @@ function detailBody(c, st) {
       c.selection_text ? h("p", {}, "선발: " + c.selection_text) : null),
     costBlock(c),
     h("div", {class: "block"}, h("h3", {}, "원문"),
-      [c.canonical_url, ...(c.alternate_urls || [])].map((u, i) => h("p", {}, h("a", {href: u, rel: "noopener noreferrer", target: "_blank"}, i ? "다른 게시처 " + i : "공고 원문 열기")))),
+      [c.canonical_url, ...(c.alternate_urls || [])].map((u, i) => h("p", {}, h("a", {href: u, rel: "noopener noreferrer", target: "_blank"}, i ? "다른 게시처 " + i : fromApi(c) ? "공공데이터포털 자료 안내" : "공고 원문 열기")))),
     (c.revisions || []).length ? h("div", {class: "block"}, h("h3", {}, "바뀐 내용"),
       h("ul", {}, revisionGroups(c).map(([at, names]) => h("li", {}, `${at} · ${names.join(", ")} 바뀜`)))) : null,
     reportBlock(c)];
@@ -1354,7 +1367,7 @@ function detailFailed(c, err) {
       : err === "missing" ? "이 공고의 자세한 내용을 찾지 못했습니다." : "이 공고의 자세한 내용(근거 문장·자격·바뀐 내용)을 불러오지 못했습니다."),
     h("p", {}, "신청 전에 원문을 확인하세요."),
     h("div", {class: "row"},
-      h("a", {href: c.canonical_url, rel: "noopener noreferrer", target: "_blank"}, "공고 원문 열기"),
+      h("a", {href: goUrl(c), rel: "noopener noreferrer", target: "_blank"}, fromApi(c) ? goText(c) : "공고 원문 열기"),
       h("button", {type: "button", onclick: () => location.reload()}, "새로 고침"))),
     reportBlock(c)];
 }
@@ -1379,13 +1392,13 @@ function renderDetail(id) {
       st.reasons && st.reasons.length ? h("ul", {class: "reasons"}, st.reasons.map(r => h("li", {}, r))) : null),
     // 가장 중요한 다음 행동을 제목 바로 아래(모바일은 화면 아래 고정)에 둔다.
     h("div", {class: "dock", role: "group", "aria-label": "이 공고로 할 일"},
-      h("a", {class: "go", href: c.canonical_url, rel: "noopener noreferrer", target: "_blank"},
-        st.status === "check" ? "원문 확인" : ACTIVE(st) ? "원문 보고 신청" : "원문 보기"),
+      h("a", {class: "go", href: goUrl(c), rel: "noopener noreferrer", target: "_blank"}, goText(c, st)),
       cal ? h("a", {class: "sub-act", href: cal, rel: "noopener noreferrer", target: "_blank"}, "마감일 내 달력에") : null,
       h("button", {type: "button", class: "sub-act", onclick: () => shareCourse(c, shareNote)}, "공유"),
       shareNote),
     // 신청 판단에 필요한 경고는 목록 데이터에 있으므로 바로 보여 준다
     issues.length ? h("div", {class: "block"}, h("h3", {}, "참고할 점"), h("ul", {}, issues.map(t => h("li", {}, t)))) : null,
+    apiNote(c),
     c.summary ? h("p", {}, c.summary) : null,
     h("div", {class: "timeline", id: "detail-tl"}),
     placeBlock(c),
