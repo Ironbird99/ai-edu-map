@@ -1290,15 +1290,16 @@ function calendarLink(c) {
 // 공개 API 공고(canonical_url 이 공공데이터포털 안내 화면)는 자료에 적힌 기관 주소로 보낸다. 기관 주소를 싣지 못하면 자료 화면만 연다.
 const fromApi = c => /^https:\/\/www\.data\.go\.kr\/data\/\d+\/.*[?&]notice=/.test(c.canonical_url || "");
 const goUrl = c => c.apply_url || c.canonical_url;
+const toCourse = c => /^https:\/\/dle\.study\.daegu\.kr\/learning\//.test(c.apply_url || "");   // 기관 첫 화면이 아니라 강좌 화면이 바로 열리는 주소
 function goText(c, st) {
   if (!fromApi(c)) return st.status === "check" ? "원문 확인" : ACTIVE(st) ? "원문 보고 신청" : "원문 보기";
-  return c.apply_url ? "기관 누리집에서 확인" : "자료 출처 보기";
+  return toCourse(c) ? "강좌 화면 열기" : c.apply_url ? "기관 누리집에서 확인" : "자료 출처 보기";
 }
 function apiNote(c) {
   if (!fromApi(c)) return null;
   return h("div", {class: "block"}, h("h3", {}, "공공데이터에서 가져온 강좌입니다"),
     c.reference_date ? h("p", {}, `자료 기준일 ${c.reference_date}. 분기마다 갱신되는 자료라 지금 접수하는지는 기관에 확인하세요.`) : null,
-    h("p", {}, c.apply_url ? `신청은 기관 누리집에서 합니다. 찾을 강좌명: ${c.title}` : `신청 주소는 싣지 못했습니다. ${c.organizer} 누리집이나 전화로 확인하세요.`));
+    h("p", {}, toCourse(c) ? "버튼을 누르면 기관 누리집의 강좌 화면이 열립니다. 신청도 그 화면에서 합니다." : c.apply_url ? `신청은 기관 누리집에서 합니다. 찾을 강좌명: ${c.title}` : `신청 주소는 싣지 못했습니다. ${c.organizer} 누리집이나 전화로 확인하세요.`));
 }
 function pageUrl(hash) { return location.href.split("#")[0] + hash; }
 async function shareCourse(c, note) {
